@@ -1,11 +1,24 @@
 @echo off
-rem Build the widescreen-mod proxy DLL (needs w64devkit: https://github.com/skeeto/w64devkit)
-rem The game folder copy step is optional - remove it if you only want the build.
-set PATH=C:\w64devkit\bin;%PATH%
-gcc -m32 -shared -O2 hghook.c proxy.def -o binkw32.dll
-if errorlevel 1 exit /b 1
-echo Build OK: binkw32.dll
-if exist "C:\Program Files (x86)\Steam\steamapps\common\Haegemonia Legions of Iron\Game.exe" (
-  copy /Y binkw32.dll "C:\Program Files (x86)\Steam\steamapps\common\Haegemonia Legions of Iron\binkw32.dll" >nul
-  echo Copied to the game folder.
+setlocal
+pushd "%~dp0" || exit /b 1
+set "PATH=C:\w64devkit\bin;%PATH%"
+set "stage=.hook-build"
+mkdir "%stage%" || goto fail
+gcc -m32 -shared -O2 hghook.c proxy.def -o "%stage%\binkw32.dll"
+if errorlevel 1 goto failedbuild
+if /i "%~1"=="check" (
+    del "%stage%\binkw32.dll" || goto fail
+    echo Compile and link OK.
+) else (
+    move /Y "%stage%\binkw32.dll" "binkw32.dll" >nul || goto fail
+    echo Built %~nx0 output: binkw32.dll
 )
+rmdir "%stage%" || goto fail
+popd
+exit /b 0
+:failedbuild
+if exist "%stage%\binkw32.dll" del "%stage%\binkw32.dll"
+rmdir "%stage%"
+:fail
+popd
+exit /b 1

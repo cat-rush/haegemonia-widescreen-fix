@@ -1,11 +1,107 @@
-// hghook.c - Haegemonia widescreen fix, v73 stable (2026-10-19)
-// v73: three fixes:
-// - GAMELOG capture: the game's log writer (0x42A8AC) is mirrored to
-//   proj_log.txt (fmt + args). It caught the mission-killer: "ZLib
-//   Error: %i Script: %s" for heroorganizer.scp - see below.
-// - .scp file-open logging: every script the game opens is logged
-//   (FILEOPEN .scp) - invaluable for script-load debugging.
-// - mission scripts fixed (game data, not code):
+// hghook.c - Haegemonia widescreen fix. Menu and startup log share this ID.
+#define HG_BUILD_ID "1.1-v90-stable"
+// v86: flare occlusion FIXED at the root (REA/Ghidra 12.2 diff of the
+//   Steam Game.exe vs the GOG 1.07 Hgm.exe). The game's own flare
+//   occlusion = a soft-buffer pixel test: fill FUN_004a2ee5 projects
+//   each flare to screen + appends {x,y,z,w,color 0xF8F8F8} to
+//   0xC5AC60 / {flag,obj} to 0xC5AC70; the scene renderer
+//   (FUN_0047523a) runs reset FUN_004a3428 + compute FUN_00440226 +
+//   apply FUN_004a32e1: the compute reads the soft buffer (0xC50134)
+//   at the flare's screen pos and sets the flag when the marker color
+//   matches; [obj+0x23d] = flag drives the walker alpha. The STEAM
+//   compute's 32-bit-format path (0x15/0x16 = A8/X8R8G8B8 - the
+//   game's runtime format) is MISSING the compare block: at 0x440525
+//   it computes the pixel pointer + color window and RETs (XOR EDX,EDX;
+//   RET) - the GOG FUN_00440564 has the full compare+flag+marker-erase
+//   block. Flags therefore never set on Steam -> flares never fade ->
+//   shine-through. FIX: 0x440525 is re-targeted to occ_compute_stub
+//   which replays the GOG block against the Steam stack layout and
+//   continues the entry loop at 0x440648. Byte-signature verified,
+//   re-applied every 3s (0x44xxxx is inside the protected 4MB block).
+//   Always enabled on supported Steam builds.
+//   User-verified 2026-12-12: menu + missions, flares + ghost layers
+//   occlude correctly. Full RE story in HANDOFF.md (2026-12-12).
+// v85: the TL-panel fix set merged into the stable line (user-verified
+//   in the v92diag build; all v85..v92 diagnostics removed):
+// - TR strip identification (row_is_tr): the v84 top-band dead-zone is
+//   gated on the TR strip's own span signature (a 523..794 span in the
+//   row's span table). Non-TR kind-2 rows in the top band (the TL alap
+//   column) keep the world-scale mapping - the alap buttons live in the
+//   5..80 span. v89 restores Background hits in the gap between the
+//   left column and the right-anchored info panel (see pick_top_x).
+// - band hold-state: while the mouse button is held over the alap
+//   column the planet row is up and the whole band stays world-scale
+//   (the drag selects planets). Hold state also controls moon-slot
+//   classification.
+// - moon-slot exclusion: the starmap TL planet list's moon miniatures
+//   are static models whose buckets are born when a planet is selected
+//   (during the hold) - the static compensation then kicked in after 5
+//   frames and shifted them one step right until the first hover
+//   re-positioned them (rot >= 3 -> raw). Buckets first seen while the
+//   planet row is up (or within 10s of its close) are marked moon
+//   slots forever and never get the static comp.
+// v84: TR panel clicks left of the visuals - ROOT CAUSE found with the
+//   pick trace. The TR strip's spans cover the whole authored width
+//   (0..5 / 5..80 / 80..523 / 523..794 / 794..800) and the panel
+//   VISUALLY starts at authored ~520 (right-anchored). The v82/v83
+//   threshold crops did nothing because clicks BELOW the threshold
+//   fell through to the world-scale mapping (x = rawx*0.75) which
+//   still lands inside span 0..523 - the whole left band stayed
+//   clickable. The v84 offscreen sentinel also blocked commands to
+//   the Background widget; superseded by v89's span mapping.
+//
+// v83: TR panel pick-zone crop, round 2 (superseded by v84 - reverted).
+// v82: TR panel pick-zone crop (superseded by v84 - reverted).
+// v81: version-suffix character spacing. The suffix advanced each glyph
+//   by du*g_sfactor (the crop-scaled quad width); the game's advance =
+//   full_record_uspan*A + B (A = the advance scale, B = the constant
+//   letter spacing b2e418). The suffix now solves A/B from the version
+//   batch's own V->e and e->r advances and advances with the game's
+//   formula - the spacing matches "Version 1.09" exactly.
+// v80: version-suffix false trigger fix. In-game tooltips/labels inside
+//   the version text's design box (x 630..665, y 565..595) triggered
+//   the suffix draw with foreign first glyphs - the per-frame
+//   sfactor/crop were measured off the wrong glyph and the version
+//   number rendered glitched + stretched at the tooltip's spot. The
+//   capture now also requires the batch's leading glyphs (V e r) to
+//   match the matched font's records.
+// v79: message-close text grace. The game clears [msg+0xe8] a few
+//   frames BEFORE the window's fade-out completes; the v58 message-text
+//   rule gated on the raw flag dropped its extra right-anchor for those
+//   frames, so the message lines jumped left (to the centered position)
+//   while the 3D window was still visible. msg_window_active_grace()
+//   keeps the rule hot for MSG_CLOSE_GRACE_MS after the flag clears
+//   (only the message lines live in the rule's box: design x 590..820,
+//   y 250..570, so the planet-screen texts - nums end at 582 - can
+//   never be caught by the grace).
+// v78: the v58 message-text rule excluded the planet production
+//   numbers. While a message was up, the Num1-4 batches (PlanetInfo.inf
+//   authored x 535..582, y 432..567) passed the x>=520 filter and
+//   jumped +240px right. The lower x bound is now 590: the message
+//   body lines are centered in the authored 548..779 box (right edge
+//   >= 663.5), the "1/2" count is at 657..679, the nums end at <= 582.
+// v77: the v75/v76 flare-fix experiments were REMOVED (cleanup for the
+//   new session). The flare-bug investigation is documented in
+//   HANDOFF.md ("Session 2026-11-26 (v75 flare)" - the real findings
+//   section). No flare code remains here.
+// v74: campaign AI arm - per-mission opt-in for the skirmish-style
+//   controller arm. The campaign battle loader creates every real
+//   empire's AI controller but never arms it (type/aimode) the way
+//   the skirmish launch does, so campaign AIs run story/patrol logic.
+//   Two hooks: FUN_00939090 (type setter, called from the controller
+//   ctor for every controller, ECX = ctrl, [ctrl+0x2c] = empire with
+//   loader-filled fields) forces type 2 when the empire's
+//   MaxShip/Spy/Special fields match 8/1/5 (the e3m3 Kariaks marker -
+//   set by level.inf edits, unique per mission); FUN_00938fc8 (aimode
+//   setter, called by script AISetMode) then forces aimode 3 and
+//   clears the story fields, so the free AI runs. Mission-specific:
+//   only empires whose loader-written combo matches are touched.
+//   LESSONS: 0x6637e4 (inside FUN_0066154e) is inside the DRM block
+//   (base 0x663000, 4MB) - never patch there (startup crash). The
+//   config-key marker idea failed too: FUN_0093270f (key registration)
+//   is vtable-only referenced and never ran in campaign, so [AISettings]
+//   keys like JumpNodeSignallerNr are not read in campaign at all.
+// v73: mission scripts fixed (game data, not code):
 //   * the scpeditor's packer NEVER wrote the zlib ADLER32 trailer;
 //     the game's zlib inflate rejected every packed file the editor
 //     produced ("ZLib Error"). The mod's own randomevents/
@@ -128,8 +224,9 @@
 // (FUN_00551ca5, both call sites) now maps the pick x per the row's
 // span signature: menu strips keep the centering shift, full-width
 // starmap rows get the full-16:9 scale (800/designW), the TR top bar
-// maps right-anchored into its user-calibrated zone (1420..1920 x
-// 0..166 px), the BR screenselect into its zone (1720..1920 x
+// maps right-anchored into its user-calibrated zone (right edge 800;
+// v89 keeps Background active to its left), the BR screenselect into
+// its zone (1720..1920 x
 // 1014..1080 px, via the v62 draw shift). The v24.81 whole-line
 // expansion is removed. All user-verified 2026-10-17.
 // v62: the BR panel (screenselect) is anchored to the true 16:9 right
@@ -195,6 +292,7 @@
 
 
 #include <windows.h>
+#include <d3d8.h>
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -208,31 +306,34 @@ typedef HRESULT (WINAPI *tCreateDevice)(void* d3d8, UINT adapter, int devType,
     HWND focus, DWORD behavior, void* params, void** outdev);
 typedef HRESULT (WINAPI *tSetTransform)(void* dev, int type, const float* m);
 typedef HRESULT (WINAPI *tGetViewport)(void* dev, DWORD* vp);
-typedef HRESULT (WINAPI *tSetVSConst)(void* dev, DWORD startReg, const void* data, DWORD count);
 
 static tDirect3DCreate8 g_real_D3DC8 = 0;
 static tCreateDevice g_real_CreateDevice = 0;
 static tSetTransform g_real_SetTransform = 0;
 static tGetViewport g_real_GetViewport = 0;
-static tSetVSConst g_real_SetVSConst = 0;
 static CRITICAL_SECTION g_log_cs;
 static int g_log_ok = 0;
 
 /* ---- v60 ship-container fix: state ---- */
-typedef struct { DWORD k1, k2, k3, k4, k5, k6; } diagkey_t;
+typedef struct { DWORD k1, k2, k3; } shipkey_t;
 
 static DWORD* g_pScreenW = 0;
 static DWORD* g_pScreenH = 0;
 static BYTE* g_exe = 0;
 __attribute__((used)) static void* g_d3d8dev = 0;
 __attribute__((used)) static DWORD g_last_scene = 0;
-__attribute__((used)) static float g_last_svx = 0.0f, g_last_svy = 0.0f, g_last_svz = 0.0f;
 __attribute__((used)) static DWORD g_ship_scene = 0;
-__attribute__((used)) static DWORD g_staticcomp_logged = 0;
-__attribute__((used)) static DWORD g_shipview_logged = 0;
-__attribute__((used)) static diagkey_t g_shipkeys[64];
+static shipkey_t g_shipkeys[64];
 __attribute__((used)) static int g_shiprot[64];
 __attribute__((used)) static int g_shipseen[64];
+/* v92: moon-slot exclusion. The moon miniatures are static models that
+   get NEW bucket positions on every planet selection (during the hold) -
+   the static compensation then kicked in after 5 frames and shifted
+   them one step right. Buckets first seen while the planet row is up
+   are marked moon slots forever and never get the static comp. The
+   planets + corner buttons pre-date the row (created at scene init) and
+   keep the comp. */
+__attribute__((used)) static int g_shipmoon[64];
 __attribute__((used)) static DWORD g_shiplastm[64];
 __attribute__((used)) static int g_shipkeys_n = 0;
 static float g_pick_shift;
@@ -256,9 +357,15 @@ static void log_line(const char* s) {
     LeaveCriticalSection(&g_log_cs);
 }
 
-static HRESULT WINAPI my_SetVSConst(void* dev, DWORD startReg, const void* data, DWORD count) {
-    return g_real_SetVSConst(dev, startReg, data, count);
-}
+/* v85: band hold-state (kept from the diag line): g_band_hold +
+   g_row_ticks gate BOTH the pick mapping (pick_expand_a/b) and the
+   moon-slot marking in my_SetTransform. g_row_ticks = GetTickCount()
+   + 10000 on every transition - the 10s grace keeps the moon
+   miniatures classified correctly while the moon hover happens after
+   the button is UP. */
+__attribute__((used)) static int g_band_hold;
+__attribute__((used)) static DWORD g_row_ticks;
+static void band_hold_update(float rawx);
 
 static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
     HRESULT hr;
@@ -297,11 +404,10 @@ static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
         m[13] > 1100.0f && m[13] < 1450.0f &&
         m[14] > -800.0f && m[14] < 800.0f &&
         m[0] < 3.0f && m[0] > -3.0f && m[5] < 3.0f && m[5] > -3.0f) {
-        diagkey_t k;
+        shipkey_t k;
         k.k1 = (DWORD)(m[12] / 32.0f);
         k.k2 = (DWORD)(m[13] / 32.0f);
         k.k3 = (DWORD)(m[14] / 32.0f);
-        k.k4 = 0; k.k5 = 0; k.k6 = 0;
         int slot = -1, i;
         for (i = 0; i < g_shipkeys_n; i++) {
             if (g_shipkeys[i].k1 == k.k1 && g_shipkeys[i].k2 == k.k2 && g_shipkeys[i].k3 == k.k3) {
@@ -315,6 +421,7 @@ static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
             g_shipkeys[slot] = k;
             g_shiprot[slot] = 0;
             g_shipseen[slot] = 0;
+            g_shipmoon[slot] = (g_band_hold || GetTickCount() < g_row_ticks) ? 1 : 0;
             g_shiplastm[slot] = mbits;
         }
         if (slot >= 0) {
@@ -328,21 +435,19 @@ static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
                    container. Sticky detection. */
                 if (!g_ship_scene && g_last_scene) {
                     g_ship_scene = g_last_scene;
-                    log_line("== ship-container scene detected ==\n");
                 }
             }
-            else if (g_shipseen[slot] >= 5) {
+            else if (g_shipseen[slot] >= 5 && !g_shipmoon[slot]) {
                 /* static model (corner buttons): compensate the scene
-                   view shift back - pass a shifted copy to the device */
+                   view shift back - pass a shifted copy to the device.
+                   v92: moon slots (buckets born during the row phase)
+                   are excluded - they follow the shifted view like the
+                   ships. */
                 float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
                 float units = g_shift * (m[13] + 400.0f) / (1.3589f * Wf * 0.5f);
                 memcpy(m2, m, sizeof(m2));
                 m2[12] += units;
                 m = m2;
-                if (!g_staticcomp_logged) {
-                    g_staticcomp_logged = 1;
-                    log_line("== ship scene static compensation active ==\n");
-                }
             }
         }
     }
@@ -351,9 +456,8 @@ static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
         float ay = m[5] < 0 ? -m[5] : m[5];
         float mat_aspect = ay / (ax + 0.000001f);
         if (mat_aspect > 1.32f && mat_aspect < 1.35f && g_real_GetViewport && dev) {
-            DWORD vp[4] = { 0, 0, 0, 0 };
-            g_real_GetViewport(dev, vp);
-            if (vp[2] > 0 && vp[3] > 0) {
+            DWORD vp[6] = { 0 }; /* D3DVIEWPORT8 also writes MinZ and MaxZ */
+            if (SUCCEEDED(g_real_GetViewport(dev, vp)) && vp[2] && vp[3]) {
                 float va = (float)vp[2] / (float)vp[3];
                 if (va > 1.34f) {
                     memcpy(m2, m, sizeof(m2));
@@ -367,6 +471,130 @@ static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
     return hr;
 }
 
+/* Backgrnd_01..13/backgroundsphere.BMOD, highest detail FSEC ranges.
+   Keep both UV sets explicit across portrait shader / fixed-function
+   transitions. starfield.mat uses texture factor and texture alpha, no
+   vertex lighting. Only the vertex path changes, for one draw at a time. */
+static DWORD g_star_vs;
+static HRESULT (WINAPI *g_real_DIP)(IDirect3DDevice8*, D3DPRIMITIVETYPE,
+                                    UINT, UINT, UINT, UINT);
+
+static int star_subset(UINT min, UINT vertices, UINT start, UINT triangles) {
+    if (start == 0) return min == 0 && vertices == 157 && triangles == 90;
+    if (triangles != 40) return 0;
+    /* Backgrnd_12 has different bounds for the last three sections. */
+    switch (start) {
+    case 270: return (min == 5 && vertices == 116) || (min == 1 && vertices == 122);
+    case 390: return (min == 1 || min == 2) && vertices == 130;
+    case 510: return (min == 3 && vertices == 119) || (min == 5 && vertices == 112);
+    default: return 0;
+    }
+}
+
+static void star_multiply(D3DMATRIX* out, const D3DMATRIX* a, const D3DMATRIX* b) {
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            double x = 0;
+            for (int k = 0; k < 4; ++k) x += (double)a->m[i][k] * b->m[k][j];
+            out->m[i][j] = (float)x;
+        }
+    }
+}
+
+static HRESULT WINAPI star_draw(IDirect3DDevice8* dev, D3DPRIMITIVETYPE type,
+        UINT min, UINT vertices, UINT start, UINT triangles) {
+    DWORD fvf, op;
+    D3DMATRIX world, view, proj, wv, wvp, constants, saved;
+    HRESULT hr;
+    if (dev != g_d3d8dev || !g_star_vs || type != D3DPT_TRIANGLELIST ||
+        !star_subset(min, vertices, start, triangles) ||
+        FAILED(IDirect3DDevice8_GetVertexShader(dev, &fvf)) || fvf != 0x212 ||
+        FAILED(IDirect3DDevice8_GetTextureStageState(dev, 1, D3DTSS_COLOROP, &op)) ||
+        op != D3DTOP_MODULATEALPHA_ADDCOLOR) goto original;
+
+    /* Read the effective matrices, including the widescreen correction.
+       Never reuse another scene's camera or freeze player zoom. */
+    if (FAILED(IDirect3DDevice8_GetTransform(dev, D3DTS_WORLD, &world)) ||
+        FAILED(IDirect3DDevice8_GetTransform(dev, D3DTS_VIEW, &view)) ||
+        FAILED(IDirect3DDevice8_GetTransform(dev, D3DTS_PROJECTION, &proj)) ||
+        FAILED(IDirect3DDevice8_GetVertexShaderConstant(dev, 0, &saved, 4))) goto failed;
+    star_multiply(&wv, &world, &view);
+    star_multiply(&wvp, &wv, &proj);
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) constants.m[i][j] = wvp.m[j][i];
+
+    if (FAILED(IDirect3DDevice8_SetVertexShader(dev, g_star_vs)) ||
+        FAILED(IDirect3DDevice8_SetVertexShaderConstant(dev, 0, &constants, 4))) {
+        IDirect3DDevice8_SetVertexShaderConstant(dev, 0, &saved, 4);
+        IDirect3DDevice8_SetVertexShader(dev, fvf);
+        goto failed;
+    }
+    hr = g_real_DIP(dev, type, min, vertices, start, triangles);
+    HRESULT restored = IDirect3DDevice8_SetVertexShaderConstant(dev, 0, &saved, 4);
+    if (FAILED(IDirect3DDevice8_SetVertexShader(dev, fvf)) || FAILED(restored) || FAILED(hr)) {
+        log_line("== StarUV: draw or restore failed, disabling shader ==\n");
+        IDirect3DDevice8_DeleteVertexShader(dev, g_star_vs);
+        g_star_vs = 0;
+    }
+    return hr;
+failed:
+    IDirect3DDevice8_DeleteVertexShader(dev, g_star_vs);
+    g_star_vs = 0;
+    log_line("== StarUV: device state unavailable, using original draws ==\n");
+original:
+    return g_real_DIP(dev, type, min, vertices, start, triangles);
+}
+
+static void install_star_uv(IDirect3DDevice8* dev) {
+    static const DWORD decl[] = {
+        D3DVSD_STREAM(0), D3DVSD_REG(0, D3DVSDT_FLOAT3), D3DVSD_REG(3, D3DVSDT_FLOAT3),
+        D3DVSD_REG(7, D3DVSDT_FLOAT2), D3DVSD_REG(8, D3DVSDT_FLOAT2), D3DVSD_END()
+    };
+    static const DWORD shader[] = {
+        D3DVS_VERSION(1,1),
+        D3DSIO_M4x4, 0xc00f0000, 0x90e40000, 0xa0e40000, /* m4x4 oPos, v0, c0 */
+        D3DSIO_MOV,  0xe0030000, 0x90e40007,             /* mov oT0.xy, v7 */
+        D3DSIO_MOV,  0xe0030001, 0x90e40008,             /* mov oT1.xy, v8 */
+        D3DVS_END()
+    };
+    DWORD oldp, handle = 0;
+    IDirect3DDevice8Vtbl* vt = dev->lpVtbl;
+    g_star_vs = 0;
+    if (FAILED(IDirect3DDevice8_CreateVertexShader(dev, decl, shader, &handle, 0)) || !handle) {
+        log_line("== StarUV: shader unavailable, using original draws ==\n");
+        return;
+    }
+    if (vt->DrawIndexedPrimitive != star_draw) {
+        if (!VirtualProtect(&vt->DrawIndexedPrimitive, sizeof(void*), PAGE_READWRITE, &oldp)) {
+            IDirect3DDevice8_DeleteVertexShader(dev, handle);
+            return;
+        }
+        g_real_DIP = vt->DrawIndexedPrimitive;
+        vt->DrawIndexedPrimitive = star_draw;
+        VirtualProtect(&vt->DrawIndexedPrimitive, sizeof(void*), oldp, &oldp);
+    }
+    g_star_vs = handle;
+}
+
+/* Preserve the installed d3d9proxy's tci=1 rule without the capture proxy.
+   d3d8to9 forwards these two stage states unchanged. Track the game's
+   requested index, not our override. Other COUNT2 passes animate planets. */
+static HRESULT (WINAPI *g_real_tss)(IDirect3DDevice8*, DWORD, D3DTEXTURESTAGESTATETYPE, DWORD);
+static DWORD g_stage1_index;
+
+static HRESULT WINAPI set_stage_state(IDirect3DDevice8* dev, DWORD stage,
+        D3DTEXTURESTAGESTATETYPE state, DWORD value) {
+    if (dev == g_d3d8dev && stage == 1) {
+        if (state == D3DTSS_TEXCOORDINDEX) g_stage1_index = value;
+        if (state == D3DTSS_TEXTURETRANSFORMFLAGS && value == D3DTTFF_COUNT2 &&
+            g_stage1_index == D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR) {
+            g_real_tss(dev, 1, D3DTSS_TEXCOORDINDEX, 1);
+            value = D3DTTFF_DISABLE;
+        }
+    }
+    return g_real_tss(dev, stage, state, value);
+}
+
 static HRESULT WINAPI my_CreateDevice(void* d3d8, UINT adapter, int devType,
         HWND focus, DWORD behavior, void* params, void** outdev) {
     HRESULT hr = g_real_CreateDevice(d3d8, adapter, devType, focus, behavior, params, outdev);
@@ -377,15 +605,19 @@ static HRESULT WINAPI my_CreateDevice(void* d3d8, UINT adapter, int devType,
         if (!g_real_SetTransform) {
             g_real_SetTransform = (tSetTransform)vtbl[37];
             g_real_GetViewport = (tGetViewport)vtbl[41];
-            g_real_SetVSConst = (tSetVSConst)vtbl[79];
             VirtualProtect(&vtbl[37], 4, PAGE_READWRITE, &oldp);
             vtbl[37] = my_SetTransform;
             VirtualProtect(&vtbl[37], 4, oldp, &oldp);
-            VirtualProtect(&vtbl[79], 4, PAGE_READWRITE, &oldp);
-            vtbl[79] = my_SetVSConst;
-            VirtualProtect(&vtbl[79], 4, oldp, &oldp);
-            log_line("== device created, SetTransform + SetVSConst hooked ==\n");
         }
+        g_stage1_index = 1;
+        IDirect3DDevice8Vtbl* vt = ((IDirect3DDevice8*)*outdev)->lpVtbl;
+        if (GetModuleHandleA("d3d9.dll") && vt->SetTextureStageState != set_stage_state &&
+            VirtualProtect(&vt->SetTextureStageState, sizeof(void*), PAGE_READWRITE, &oldp)) {
+            g_real_tss = vt->SetTextureStageState;
+            vt->SetTextureStageState = set_stage_state;
+            VirtualProtect(&vt->SetTextureStageState, sizeof(void*), oldp, &oldp);
+        }
+        install_star_uv(*outdev);
     }
     return hr;
 }
@@ -520,7 +752,6 @@ __attribute__((used)) static HANDLE g_brpanel_handle = 0;
 __attribute__((used)) static HANDLE g_backpanel_handle = 0;
 __attribute__((used)) static HANDLE g_blpanel_handles[8];
 __attribute__((used)) static int g_blpanel_n = 0;
-__attribute__((used)) static int g_backfile_logged = 0;
 
 static int is_screenselect_path(LPCSTR p) {
     if (!p) return 0;
@@ -589,8 +820,6 @@ static float bl_z_delta(void) {
     return 2.06f;
 }
 
-/* ---- v73 DIAG: log every .scp file the game opens + first bytes ---- */
-static HANDLE g_scp_handle = 0;
 
 static HANDLE WINAPI my_CreateFileA(LPCSTR name, DWORD acc, DWORD share,
         LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl) {
@@ -603,19 +832,6 @@ static HANDLE WINAPI my_CreateFileA(LPCSTR name, DWORD acc, DWORD share,
     }
     if (h != INVALID_HANDLE_VALUE && is_starmap_alap_path(name)) {
         if (g_blpanel_n < 8) g_blpanel_handles[g_blpanel_n++] = h;
-    }
-    /* v73 DIAG: log .scp opens */
-    if (h != INVALID_HANDLE_VALUE && name) {
-        size_t l = strlen(name);
-        if (l > 4 && name[l - 4] == '.' &&
-            (name[l - 3] == 's' || name[l - 3] == 'S') &&
-            (name[l - 2] == 'c' || name[l - 2] == 'C') &&
-            (name[l - 1] == 'p' || name[l - 1] == 'P')) {
-            char b2[320];
-            _snprintf(b2, sizeof(b2), "== FILEOPEN .scp: %s ==\n", name);
-            log_line(b2);
-            g_scp_handle = h;
-        }
     }
     return h;
 }
@@ -660,10 +876,6 @@ static BOOL WINAPI my_ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD out, LPOVE
             if (b[i] == 0x4A && b[i + 1] == 0x55 && b[i + 2] == 0x3A && b[i + 3] == 0x43) {
                 float nv = 186.3332f + 72.0f;
                 memcpy(&b[i], &nv, 4);
-                if (!g_backfile_logged) {
-                    g_backfile_logged = 1;
-                    log_line("== back.bmod OBST patched (+72.0) ==\n");
-                }
             }
         }
     }
@@ -1119,22 +1331,18 @@ static void validate_reg_resolution(void) {
 static char g_cfg_path[MAX_PATH];
 static float g_cfg_line_factor = 0.85f;
 static float g_cfg_letter_spacing = 1.0f;
-static float g_cfg_word_spacing = 8.0f;
+static float g_cfg_word_spacing = 6.0f;
 static float g_cfg_shift_factor = 1.004f;
 static float g_cfg_shift_slack = 6.0f;
 static float g_cfg_row_factor = 0.66f;
 static float g_cfg_row4k = 1.8f;
 static float g_cfg_cursor_scale = 0.5f;
 static float g_cfg_icon_scale = 0.66f;
-static int g_cfg_overlap_labels = 0;   /* 1 = allow starmap labels to overlap */
+static int g_cfg_overlap_labels = 1;   /* 1 = allow starmap labels to overlap */
 static int g_qol_enabled = 0;          /* [QoL] QoLFeaturesEnabled - AI players 0-7 extension */
-static int g_cfg_suffix_enabled = 1;   /* [Suffix] SuffixEnabled - version-text suffix */
 static int g_rotation_enabled = 1;     /* [RotationSmooth] RotationSmoothEnabled */
-__attribute__((used)) static float g_rotation_boost = 4.0f;  /* [RotationSmooth] RotationBoost */
-__attribute__((used)) static float g_rotation_sens = 1.0f;   /* [RotationSmooth] RotationSens */
-static char g_cfg_suffix_text[64];
-static char g_cfg_suffix_yellow_text[32];
-static DWORD g_cfg_suffix_yellow = 0xFFFFFFE0;
+__attribute__((used)) static float g_rotation_boost = 3.2f;  /* [RotationSmooth] RotationBoost */
+__attribute__((used)) static float g_rotation_sens = 0.025f; /* [RotationSmooth] RotationSens */
 
 static float cfg_float(const char* sec, const char* key, float def) {
     char buf[64];
@@ -1165,7 +1373,7 @@ static void load_config(void) {
                 "; extra advance per glyph, design px (b2e418)\n"
                 "LetterSpacing=1.0\n"
                 "; advance of the space character, design px (b30f40)\n"
-                "WordSpacing=8.0\n"
+                "WordSpacing=6.0\n"
                 "\n"
                 "[UI]\n"
                 "; centering threshold = 800*scale*ShiftFactor + ShiftSlack\n"
@@ -1183,9 +1391,8 @@ static void load_config(void) {
                 "IconScale=0.66\n"
                 "\n"
                 "[MapLabels]\n"
-                "; 0 = starmap labels avoid each other (default)\n"
-                "; 1 = allow starmap labels to overlap (they still stay on screen)\n"
-                "OverlappingLabels=0\n"
+                "; 0 = avoid overlap, 1 = allow overlapping starmap labels\n"
+                "OverlappingLabels=1\n"
                 "\n"
                 "[QoL]\n"
                 "; 1 = allow up to 7 AI players on the skirmish/setup screen\n"
@@ -1194,26 +1401,16 @@ static void load_config(void) {
                 "; vanilla setup.\n"
                 "QoLFeaturesEnabled=1\n"
                 "\n"
-                "[Suffix]\n"
-                "; the extra text drawn next to \"Version 1.09\" on the main\n"
-                "; menu (max 31 chars). 0 = disabled.\n"
-                "SuffixEnabled=1\n"
-                "SuffixText=widescreen-fix v1.0 by .Nx\n"
-                "; the part of SuffixText painted in the highlight color\n"
-                "SuffixYellowText=v1.0\n"
-                "; highlight color as ARGB hex (FFFFFFE0 = light yellow)\n"
-                "SuffixYellowColor=FFFFFFE0\n"
-                "\n"
                 "[RotationSmooth]\n"
                 "; 1 = crisp mouse-driven 3D camera rotation (the vanilla\n"
                 "; animator eases the angles = floaty/gliding feel)\n"
                 "RotationSmoothEnabled=1\n"
                 "; animator approach speed multiplier. 1.0 = vanilla feel,\n"
                 "; higher = crisp. Try 3..8 if still too smooth.\n"
-                "RotationBoost=4.0\n"
+                "RotationBoost=3.2\n"
                 "; mouse sensitivity for the rotation. 1.0 = vanilla,\n"
                 "; lower = more mouse movement per degree (e.g. 0.4).\n"
-                "RotationSens=1.0\n"
+                "RotationSens=0.025\n"
                 "\n"
                 "[SoundFix]\n"
                 "; 1 = a DirectSound error NEVER shows the fatal \"Sound\n"
@@ -1227,45 +1424,117 @@ static void load_config(void) {
     }
     g_cfg_line_factor = cfg_float("Text", "LineFactor", 0.85f);
     g_cfg_letter_spacing = cfg_float("Text", "LetterSpacing", 1.0f);
-    g_cfg_word_spacing = cfg_float("Text", "WordSpacing", 8.0f);
+    g_cfg_word_spacing = cfg_float("Text", "WordSpacing", 6.0f);
     g_cfg_shift_factor = cfg_float("UI", "ShiftFactor", 1.004f);
     g_cfg_shift_slack = cfg_float("UI", "ShiftSlack", 6.0f);
     g_cfg_row_factor = cfg_float("UI", "RowFactor", 0.66f);
     g_cfg_row4k = cfg_float("UI", "Row4K", 1.8f);
     g_cfg_cursor_scale = cfg_float("Cursor", "CursorScale", 0.5f);
     g_cfg_icon_scale = cfg_float("Icons", "IconScale", 0.66f);
-    g_cfg_overlap_labels = (int)GetPrivateProfileIntA("MapLabels", "OverlappingLabels", 0, g_cfg_path);
+    g_cfg_overlap_labels = (int)GetPrivateProfileIntA("MapLabels", "OverlappingLabels", 1, g_cfg_path);
     g_qol_enabled = (int)GetPrivateProfileIntA("QoL", "QoLFeaturesEnabled", 1, g_cfg_path);
-    g_cfg_suffix_enabled = (int)GetPrivateProfileIntA("Suffix", "SuffixEnabled", 1, g_cfg_path);
-    GetPrivateProfileStringA("Suffix", "SuffixText", "widescreen-fix v1.0 by .Nx",
-                             g_cfg_suffix_text, sizeof(g_cfg_suffix_text), g_cfg_path);
-    GetPrivateProfileStringA("Suffix", "SuffixYellowText", "v1.0",
-                             g_cfg_suffix_yellow_text, sizeof(g_cfg_suffix_yellow_text), g_cfg_path);
-    {
-        char cb[32];
-        GetPrivateProfileStringA("Suffix", "SuffixYellowColor", "FFFFFFE0", cb, sizeof(cb), g_cfg_path);
-        g_cfg_suffix_yellow = (DWORD)strtoul(cb, NULL, 16);
-        if (!g_cfg_suffix_yellow) g_cfg_suffix_yellow = 0xFFFFFFE0;
-    }
     g_rotation_enabled = (int)GetPrivateProfileIntA("RotationSmooth", "RotationSmoothEnabled", 1, g_cfg_path);
-    g_rotation_boost = cfg_float("RotationSmooth", "RotationBoost", 4.0f);
+    g_rotation_boost = cfg_float("RotationSmooth", "RotationBoost", 3.2f);
     if (g_rotation_boost < 0.1f) g_rotation_boost = 0.1f;
     if (g_rotation_boost > 50.0f) g_rotation_boost = 50.0f;
-    g_rotation_sens = cfg_float("RotationSmooth", "RotationSens", 1.0f);
-    if (g_rotation_sens < 0.05f) g_rotation_sens = 0.05f;
+    g_rotation_sens = cfg_float("RotationSmooth", "RotationSens", 0.025f);
+    if (g_rotation_sens < 0.025f) g_rotation_sens = 0.025f;
     if (g_rotation_sens > 4.0f) g_rotation_sens = 4.0f;
     g_cfg_soundfix = (int)GetPrivateProfileIntA("SoundFix", "SoundErrorFallbackEnabled", 1, g_cfg_path);
     {
-        char buf[256];
+        char buf[MAX_PATH + 256];
         _snprintf(buf, sizeof(buf),
-            "== CONFIG %s: Line=%.2f Letter=%.2f Word=%.2f Shift=%.3f+%.0f Row=%.2f/%.2f Cursor=%.2f Icon=%.2f Overlap=%d QoL=%d Suffix=%d Rotation=%d/x%.1f/s%.2f SoundFix=%d ==\n",
+            "== CONFIG %s: Line=%.2f Letter=%.2f Word=%.2f Shift=%.3f+%.0f Row=%.2f/%.2f Cursor=%.2f Icon=%.2f Overlap=%d QoL=%d Rotation=%d/x%.1f/s%.3f SoundFix=%d ==\n",
             g_cfg_path, g_cfg_line_factor, g_cfg_letter_spacing, g_cfg_word_spacing,
             g_cfg_shift_factor, g_cfg_shift_slack, g_cfg_row_factor, g_cfg_row4k,
             g_cfg_cursor_scale, g_cfg_icon_scale, g_cfg_overlap_labels, g_qol_enabled,
-            g_cfg_suffix_enabled, g_rotation_enabled, g_rotation_boost, g_rotation_sens,
-            g_cfg_soundfix);
+            g_rotation_enabled, g_rotation_boost, g_rotation_sens, g_cfg_soundfix);
         log_line(buf);
     }
+}
+
+/* ================= v86 flare occlusion restore =================
+   The Steam exe's flare-occlusion compute FUN_00440226 is missing the
+   32-bit-format compare block (see the header comment / HANDOFF.md).
+   This patch replaces the dead tail at 0x440525 ("MOV ECX,[EBP-0x10];
+   XOR EDX,EDX; MOV ESP,EBP; POP EBP; RET") with a jump to
+   occ_compute_stub, which replays the GOG 1.07 block's exact logic
+   against the Steam stack layout:
+   - pixel  = [ebp-0x10] (bounds-checked by the caller code)
+   - window = [ebp-0x14..-0x12] low B/G/R, [ebp-0x18..-0x16] high
+   - flag   = *(int*)[ebp+0x18]  (the 0xC5AC70 entry's flag dword)
+   - x      = [ebp-0x8], width = [0xC5127C]
+   On match: flag=1 (visible) + erase the marker (copy the neighbor
+   pixel, same as GOG). Always continues the entry loop at 0x440648. */
+
+__attribute__((used)) static void* g_occ_advance = (void*)0x440648;
+
+__attribute__((naked, used)) static void occ_compute_stub(void) {
+    __asm__ volatile (
+        "pushal\n"
+        "movl -0x10(%ebp), %eax\n"          /* pixel ptr */
+        "movzbl -0x12(%ebp), %ecx\n"        /* R low */
+        "movzbl 2(%eax), %edx\n"
+        "cmpl %ecx, %edx\n"
+        "jl 2f\n"
+        "movzbl -0x16(%ebp), %ecx\n"        /* R high */
+        "cmpl %ecx, %edx\n"
+        "jg 2f\n"
+        "movzbl -0x13(%ebp), %ecx\n"        /* G low */
+        "movzbl 1(%eax), %edx\n"
+        "cmpl %ecx, %edx\n"
+        "jl 2f\n"
+        "movzbl -0x17(%ebp), %ecx\n"        /* G high */
+        "cmpl %ecx, %edx\n"
+        "jg 2f\n"
+        "movzbl -0x14(%ebp), %ecx\n"        /* B low */
+        "movzbl (%eax), %edx\n"
+        "cmpl %ecx, %edx\n"
+        "jl 2f\n"
+        "movzbl -0x18(%ebp), %ecx\n"        /* B high */
+        "cmpl %ecx, %edx\n"
+        "jg 2f\n"
+        "movl 0x18(%ebp), %ecx\n"           /* flag array base */
+        "movl $1, (%ecx)\n"                 /* flag = visible */
+        "movl -0x8(%ebp), %ecx\n"           /* x */
+        "movl 0xc5127c, %edx\n"             /* width */
+        "decl %edx\n"
+        "cmpl %edx, %ecx\n"
+        "jz 1f\n"
+        "movl 4(%eax), %ecx\n"              /* erase marker: copy right */
+        "movl %ecx, (%eax)\n"
+        "jmp 2f\n"
+        "1:\n"
+        "movl -4(%eax), %ecx\n"             /* erase marker: copy left */
+        "movl %ecx, (%eax)\n"
+        "2:\n"
+        "popal\n"
+        "jmp *_g_occ_advance\n"             /* loop advance (0x440648) */
+    );
+}
+
+static void patch_occ_compute(void* exe) {
+    {
+        IMAGE_DOS_HEADER* dos = (IMAGE_DOS_HEADER*)exe;
+        if (IsBadReadPtr(dos, sizeof(IMAGE_DOS_HEADER))) return;
+        IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)((BYTE*)exe + dos->e_lfanew);
+        if (IsBadReadPtr(nt, sizeof(IMAGE_NT_HEADERS))) return;
+        if (nt->OptionalHeader.SizeOfImage != 0x873000) return;  /* Steam only */
+    }
+    BYTE* p = (BYTE*)exe + (0x440525 - 0x400000);
+    static const BYTE want[9] = {0x8B, 0x4D, 0xF0, 0x33, 0xD2, 0x8B, 0xE5, 0x5D, 0xC3};
+    if (p[0] == 0xE9) return;
+    if (memcmp(p, want, 9) != 0) {
+        log_line("== occ-restore: 0x440525 bytes mismatch (exe changed?), skipped ==\n");
+        return;
+    }
+    DWORD oldp;
+    VirtualProtect(p, 9, PAGE_EXECUTE_READWRITE, &oldp);
+    p[0] = 0xE9;
+    *(DWORD*)(p + 1) = (DWORD)((BYTE*)&occ_compute_stub - (p + 5));
+    for (int i = 5; i < 9; i++) p[i] = 0x90;
+    VirtualProtect(p, 9, oldp, &oldp);
+    log_line("== occ-restore: flare occlusion compute restored (0x440525) ==\n");
 }
 
 /* ---- global design-width override (v1 core fix) ---- */
@@ -1314,10 +1583,6 @@ static void design_width_override(void* exe) {
         VirtualProtect(pDesW, 4, PAGE_READWRITE, &oldp);
         *pDesW = newv;
         VirtualProtect(pDesW, 4, oldp, &oldp);
-        char buf[128];
-        _snprintf(buf, sizeof(buf),
-            "== designW override: %.4f -> %.4f (W=%d H=%d) ==\n", oldv, newv, *pW, *pH);
-        log_line(buf);
         patch_rdata_float(exe, 0xb316d4 - 0x400000, newv, "layoutW");
         patch_rdata_float(exe, 0xb3a848 - 0x400000, newv * 0.5f, "layoutCenter");
     }
@@ -1348,10 +1613,6 @@ static void design_width_override(void* exe) {
             g_world_scale = 1.0f;
             g_rowh_factor = g_cfg_row_factor;
         }
-        char buf[128];
-        _snprintf(buf, sizeof(buf), "== TEXT center: shift=%.2fpx thresh=%.2fpx ==\n",
-                  g_shift, g_thresh);
-        log_line(buf);
     }
 }
 
@@ -1384,7 +1645,7 @@ __attribute__((used)) DWORD g_saved_ebp2 = 0;
 
 /* owner = the frame ABOVE the text system (queue/layout/funnel).
    Map labels funnel via FUN_006941a7 (site ~0x69463e). */
-static DWORD walk_owner_ret(void) {
+static DWORD walk_owner_ret(DWORD* owner_frame) {
     DWORD f = g_saved_ebp;
     int i;
     for (i = 0; i < 12; i++) {
@@ -1400,6 +1661,7 @@ static DWORD walk_owner_ret(void) {
             f = next;
             continue;
         }
+        if (owner_frame && next > f && next <= 0x7FFE0000) *owner_frame = next;
         return ret;
     }
     return 0;
@@ -1574,12 +1836,12 @@ static void patch_popup_clamp(void* exe) {
      crop and the space width are measured from the version batch
      every frame,
    - the vertex layout = {x, y, z, rhw, DIFFUSE, u, v} with the strip
-     order TL, TR, BR, BL; the diffuse is set per glyph ("v1.0" =
+      order TL, TR, BR, BL; the diffuse is set per glyph (build ID =
      light yellow, the rest white).
    Our nested batch is skipped by every 4728e shift rule via the
    g_suffix_draw flag. The version text itself is never touched. */
-#define VER_SUFFIX_WHITE 0xFFFFFFFF
-#define VER_SUFFIX_MAXCHARS 32
+#define VER_PREFIX "widescreen-fix "
+static const char g_menu_suffix[] = VER_PREFIX HG_BUILD_ID " by .Nx";
 
 static volatile DWORD g_suffix_draw = 0;
 static volatile float g_ver_maxx = 0.0f;
@@ -1594,6 +1856,8 @@ static DWORD g_sfont = 0;      /* matched font object */
 static DWORD g_sfont_recs = 0; /* its glyph table */
 static DWORD g_sfont_first = 0, g_sfont_count = 0;
 static float g_sfactor = 1.0f; /* screen px per uv unit */
+static float g_sadv_A = 0.0f;  /* v81: game advance scale, screen px/uv */
+static float g_sadv_B = 0.0f;  /* v81: game advance constant (letter spacing), screen px */
 static float g_su_crop = 1.0f; /* drawn/record u-extent ratio */
 static float g_sv_crop = 1.0f; /* drawn/record v-extent ratio */
 static float g_space_w = 0.0f; /* the space glyph's drawn width */
@@ -1601,7 +1865,6 @@ static float g_space_w = 0.0f; /* the space glyph's drawn width */
 __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vcount,
                                                               int fl, float mny, float mxy) {
     if (!g_exe || vcount < 8 || fl < 7) return;
-    if (!g_cfg_suffix_enabled) return;
     int k;
     for (k = 0; k < 7; k++) g_vt[k] = v[k];
     /* font lookup (once): match the 'V' glyph's u0,v0 against the font
@@ -1666,6 +1929,32 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
         g_su_crop = (du > 0.0001f) ? (batch_u1 - g_vt[5]) / du : 1.0f;
         float dv = r[4] - r[2];
         g_sv_crop = (dv > 0.0001f) ? (batch_v1 - g_vt[6]) / dv : 1.0f;
+        /* v81: the game's per-glyph advance = full_record_uspan*A + B
+           (A = the advance scale, B = the constant letter spacing, both
+           in screen px here; the .chr formula: advance = (u1-u0)*
+           [font+0x18] + b2e418). The old advance = du*g_sfactor missed
+           B and was crop-scaled -> visibly different character spacing
+           than the game's own "Version 1.09". Solve A/B from the
+           version batch's own V->e and e->r advances so the suffix
+           spacing matches the game exactly. */
+        if (vcount >= 12) {
+            float adv_ve = v[4 * fl] - v[0 * fl];
+            float adv_er = v[8 * fl] - v[4 * fl];
+            float due = 0.0f;
+            int ei = (int)'e' - (int)g_sfont_first;
+            if (ei >= 0 && ei < (int)g_sfont_count &&
+                !IsBadReadPtr((void*)(g_sfont_recs + ei * 0x14), 0x14)) {
+                float* r2 = (float*)(g_sfont_recs + ei * 0x14);
+                due = r2[3] - r2[1];
+            }
+            if (fabsf(du - due) > 0.0005f) {
+                g_sadv_A = (adv_ve - adv_er) / (du - due);
+                g_sadv_B = adv_ve - du * g_sadv_A;
+            } else {
+                g_sadv_A = g_sfactor;
+                g_sadv_B = 0.0f;
+            }
+        }
         if (vcount >= 32) {
             float smn = 1e30f, smx = -1e30f;
             for (i2 = 28; i2 < 32 && i2 < (int)vcount; i2++) {
@@ -1678,46 +1967,48 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
     }
     /* build the suffix quads + one nested 4728e call (the version
        draw's args, only the verts pointer + the count change) */
-    static float sverts[VER_SUFFIX_MAXCHARS * 4 * 7];
+    static float sverts[(sizeof(g_menu_suffix) - 1) * 4 * 7];
     float h = mxy - mny;
     float Hf = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000);
     float pad = 8.0f * (Hf / 1080.0f);
-    float curx = g_ver_maxx + pad;
+    float startx = g_ver_maxx + pad;
+    float curx = startx, right = startx;
     float y0 = mny;
-    /* the highlight range = the [Suffix] SuffixYellowText substring */
-    const char* ystart = g_cfg_suffix_yellow_text[0]
-                             ? strstr(g_cfg_suffix_text, g_cfg_suffix_yellow_text) : NULL;
-    int ypos = ystart ? (int)(ystart - g_cfg_suffix_text) : -1;
-    int ylen = (int)strlen(g_cfg_suffix_yellow_text);
+    const int ypos = sizeof(VER_PREFIX) - 1;
+    const int ylen = sizeof(HG_BUILD_ID) - 1;
     int n = 0;
     const char* c;
-    for (c = g_cfg_suffix_text; *c && n < VER_SUFFIX_MAXCHARS; c++) {
+    for (c = g_menu_suffix; *c; c++) {
         int ci = (int)(unsigned char)*c - (int)g_sfont_first;
         float u0 = 0.0f, v0 = 0.0f, du = 0.0f, dv = 0.0f;
         float w = 0.0f;
+        float adv = 0.0f;
         if (ci >= 0 && ci < (int)g_sfont_count) {
             float* r = (float*)(g_sfont_recs + ci * 0x14);
             u0 = r[1];
             v0 = r[2];
             du = r[3] - r[1];
             dv = r[4] - r[2];
-            /* the quad WIDTH uses the FULL record u-span (the advance);
-               the UV rect uses the cropped span (the metric patch) */
+            /* the quad WIDTH uses the FULL record u-span (the ink is
+               cropped by the UV rect, so the width must span the same
+               screen px as the game's drawn quad); the ADVANCE uses
+               the game's formula du*A + B (v81) - NOT the width. */
             w = du * g_sfactor;
+            adv = du * g_sadv_A + g_sadv_B;
         }
         else {
             /* the space (no record): the measured space width, the UVs
                stay 0 (transparent atlas corner) */
             w = g_space_w;
+            adv = g_space_w;
         }
-        int idx = (int)(c - g_cfg_suffix_text);
-        DWORD colc = (idx >= ypos && idx < ypos + ylen)
-                         ? g_cfg_suffix_yellow : VER_SUFFIX_WHITE;
+        DWORD colc = (n >= ypos && n < ypos + ylen) ? 0xFFFFFFE0 : 0xFFFFFFFF;
         float colf;
         memcpy(&colf, &colc, 4);
         float u1 = u0 + du * g_su_crop;
         float v1 = v0 + dv * g_sv_crop;
         float x1 = curx + w;
+        if (x1 > right) right = x1;
         float y1 = y0 + h;
         float* o = sverts + n * 28;
         int i2;
@@ -1739,9 +2030,17 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
             d[6] = V;
         }
         n++;
-        curx = x1;
+        /* v81: advance by the game's formula, not the quad width */
+        curx += adv;
     }
-    if (n < 1) return;
+    /* Fit longer build IDs in the space after the game's version. */
+    float endx = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000) - pad;
+    if (endx <= startx || right <= startx) return;
+    if (right > endx) {
+        float fit = (endx - startx) / (right - startx);
+        for (int i = 0; i < n * 4; i++)
+            sverts[i * 7] = startx + (sverts[i * 7] - startx) * fit;
+    }
     DWORD nv = (DWORD)(n * 4);
     DWORD a3 = nv;
     DWORD a4 = nv / 2;
@@ -1804,6 +2103,25 @@ __attribute__((used, noinline)) static int msg_window_active(void) {
     return *(DWORD*)(o + 0xe8) != 0;
 }
 
+/* v79: see the header note - the message-active test with a short
+   close-grace so the right-anchor survives the window's fade-out. */
+#define MSG_CLOSE_GRACE_MS 800
+__attribute__((used)) static DWORD g_msg_on_tick = 0;
+__attribute__((used)) static int g_msg_seen = 0;
+
+__attribute__((used, noinline)) static int msg_window_active_grace(void) {
+    if (msg_window_active()) {
+        g_msg_seen = 1;
+        g_msg_on_tick = GetTickCount();
+        return 1;
+    }
+    if (g_msg_seen && GetTickCount() - g_msg_on_tick < MSG_CLOSE_GRACE_MS) {
+        return 1;
+    }
+    g_msg_seen = 0;
+    return 0;
+}
+
 __attribute__((used)) static DWORD g_scene_resume = 0;
 __attribute__((used)) static DWORD g_msgscenes[16];
 __attribute__((used)) static float g_msgscenes_x[16];
@@ -1822,11 +2140,6 @@ __attribute__((used, noinline)) static void scene_fix(DWORD sceneW) {
     /* v60: track the current scene (for the ship-container detection
        in my_SetTransform) */
     g_last_scene = sceneW;
-    g_last_svx = g_last_svy = g_last_svz = 0.0f;
-    if (ctx > 0x10000 && !IsBadReadPtr((void*)(ctx + 0x60), 64)) {
-        float* vv = (float*)(ctx + 0x60);
-        g_last_svx = vv[12]; g_last_svy = vv[13]; g_last_svz = vv[14];
-    }
     /* v60: ship-panel scene = the container. Shift its view x left so the
        rotating ships + TL display leave the centered 4:3 box. px/unit =
        1.3589*(W/2)/depth, depth = y_model+400 = 1595 for the ships ->
@@ -1839,15 +2152,7 @@ __attribute__((used, noinline)) static void scene_fix(DWORD sceneW) {
         if (sv[13] == 0.0f && sv[14] == 400.0f) {
             float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
             float units = g_shift * 1595.0f / (1.3589f * Wf * 0.5f);
-            if (sv[12] != units) {
-                sv[12] = units;
-                if (!g_shipview_logged) {
-                    g_shipview_logged = 1;
-                    char buf[128];
-                    _snprintf(buf, sizeof(buf), "== ship scene view shift: +%.2f units ==\n", (double)units);
-                    log_line(buf);
-                }
-            }
+            if (sv[12] != units) sv[12] = units;
         }
     }
     if (sm != 0) return;
@@ -2702,7 +3007,20 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
             if (x < minx) minx = x;
             if (x > maxx) maxx = x;
         }
-        DWORD owner = walk_owner_ret();
+        DWORD owner_frame = 0;
+        DWORD owner = walk_owner_ret(&owner_frame);
+        /* EntityName is centered on the projected TL miniature by 0x79D25B.
+           0x536A0F saves the text widget's this at [EBP-0xD0]. Match the
+           HUD's actual widget so other labels using this renderer still shift. */
+        if (g_shift > 1.0f && g_exe && owner_frame &&
+            (owner == 0x536CDC || owner == 0x5374C8)) {
+            DWORD hud = *(DWORD*)(g_exe + 0xC68274 - 0x400000);
+            if (hud >= 0x10000 && !IsBadReadPtr((void*)hud, 0x4C) &&
+                !IsBadReadPtr((void*)(owner_frame - 0xD0), 4)) {
+                DWORD widget = *(DWORD*)(owner_frame - 0xD0);
+                if (widget && widget == *(DWORD*)(hud + 0x48)) return;
+            }
+        }
         /* tooltip popup text: drawn by FUN_00553274 (0x553274..0x553c20,
            the tooltip builder). The BOX never gets the centering shift,
            so the TEXT must not either. */
@@ -2836,16 +3154,21 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
         }
         /* v58: the portrait message window's text. While a message is
            up, the FUN_00536a0f texts inside the message window's
-           authored box (design x ~520..820, y 250..570 - the body
-           lines AND the "1/2" count text at y 262) are the message
-           lines - anchor them to the 16:9 right edge with an EXTRA
-           +g_shift (total = W - 800*scale, the same rshift as the TR
-           panel) plus a small calibration offset. The flying messages
-           (msg_fly) and other renderer texts (planet panel at x<520)
-           stay. */
+           authored box (design y 250..570, right edge 590..820 - the
+           body lines centered in the authored 548..779 box AND the
+           "1/2" count text at y 262) are the message lines - anchor
+           them to the 16:9 right edge with an EXTRA +g_shift (total =
+           W - 800*scale, the same rshift as the TR panel) plus a small
+           calibration offset. The flying messages (msg_fly) and other
+           renderer texts (planet panel at x<590) stay.
+            v78: the lower x bound was 520 - the planet production
+            numbers Num1-4 (PlanetInfo.inf, authored x 535..582,
+            y 432..567) fell inside and jumped +240px right whenever a
+            message arrived. 590 sits in the gap: nums <= 582, message
+            texts >= 657. */
         if (g_shift > 1.0f && !msg_fly &&
             owner >= 0x536a0f && owner <= 0x5374f3) {
-            if (msg_window_active()) {
+            if (msg_window_active_grace()) {
                 float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
                 float Hf = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000);
                 float dw = *(float*)(g_exe + 0xc0a790 - 0x400000);
@@ -2860,7 +3183,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                     }
                     float dy0 = mny / sy;
                     if (dy0 >= 250.0f && dy0 <= 570.0f &&
-                        dx1 >= 520.0f && dx1 <= 820.0f) {
+                        dx1 >= 590.0f && dx1 <= 820.0f) {
                         float extra = MSG_TEXT_EXTRA * (Hf / 1080.0f);
                         for (i2 = 0; i2 < vcount; i2++) {
                             v[i2 * fl] += g_shift + extra;
@@ -2899,9 +3222,39 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                      dy0 >= 565.0f && dy0 <= 595.0f &&
                      (mxy - mny) < 60.0f * (Hf / 1080.0f) &&
                      vcount >= 24 && vcount <= 160)) {
-                    g_ver_maxx = mxx;
-                    g_ver_seen = 1;
-                    ver_suffix_glyphs(v, vcount, fl, mny, mxy);
+                    /* v80: in-game tooltips/labels inside the same
+                       design box triggered the suffix with foreign
+                       first glyphs - the per-frame sfactor/crop then
+                       rendered the version number glitched + stretched
+                       at the tooltip's spot. Gate on the version text's
+                       own leading glyphs (V e r): the batch's glyph
+                       quads are sequential, so glyph q starts at
+                       vertex 4q; its TL UV must equal the matched
+                       font's record. g_sfont==0 (the first menu
+                       capture) is allowed through - the font lookup
+                       inside only succeeds for a 'V' first glyph. */
+                    int ver_match = (g_sfont == 0);
+                    if (g_sfont && !IsBadReadPtr((void*)g_sfont_recs, 0x14)) {
+                        static const int lead[3] = { 'V', 'e', 'r' };
+                        ver_match = 1;
+                        for (int q = 0; q < 3; q++) {
+                            int gi = lead[q] - (int)g_sfont_first;
+                            if (gi < 0 || gi >= (int)g_sfont_count) { ver_match = 0; break; }
+                            float* r = (float*)(g_sfont_recs + gi * 0x14);
+                            if (IsBadReadPtr((void*)r, 0x14)) { ver_match = 0; break; }
+                            float u = v[(q * 4) * fl + 5];
+                            float w = v[(q * 4) * fl + 6];
+                            if (fabsf(u - r[1]) > 0.002f || fabsf(w - r[2]) > 0.002f) {
+                                ver_match = 0;
+                                break;
+                            }
+                        }
+                    }
+                    if (ver_match) {
+                        g_ver_maxx = mxx;
+                        g_ver_seen = 1;
+                        ver_suffix_glyphs(v, vcount, fl, mny, mxy);
+                    }
                 }
             }
         }
@@ -2951,7 +3304,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            from call site 0x3864F (just outside the queue range) with
            the TechTreeScreen methods as owners - shift by g_shift. */
         {
-            DWORD ttown = walk_owner_ret();
+            DWORD ttown = walk_owner_ret(NULL);
             if (g_shift > 1.0f && ttown >= 0x7d527c && ttown <= 0x7df406) {
                 DWORD i2;
                 for (i2 = 0; i2 < vcount; i2++) {
@@ -2968,7 +3321,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            text (queue path) is centered. Shift it by owner + the
            single-glyph batch signature. */
         if (g_shift > 1.0f && vcount >= 4 && vcount <= 16 && stride == 0x1c) {
-            DWORD cowner = walk_owner_ret();
+            DWORD cowner = walk_owner_ret(NULL);
             if (cowner >= 0x5074C9 && cowner <= 0x507CF7) {
                 float mnx = 1e30f, mxx = -1e30f;
                 DWORD i2;
@@ -2992,7 +3345,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            World/map icons (FUN_00780fa1) and the cursor stay; the map
            icons get SCALED (see above) but never shifted. */
         if (rva >= 0x4ECD6 && rva <= 0x4F22A) {
-            DWORD iowner = walk_owner_ret();
+            DWORD iowner = walk_owner_ret(NULL);
             /* v24.43: center the "LOADING"/"SAVE"/"PROCESS" label images
                (load.tga/process.tga/save.tga, 296x24) drawn at (252, y) in
                the 800-space by FUN_00717243 (init, c==0: call 0x717AA2) and
@@ -3338,7 +3691,6 @@ __attribute__((used)) static void* g_orig_box = (void*)0x006cc5d5;
    vtable 0xB31CC0, e.g. Accept 543/271 94x24) are NOT the hit-test
    source - shifting their x changed nothing. The strip pick is the
    hit-test after all. */
-__attribute__((used)) static int g_msg_strip_logged = 0;
 
 __attribute__((used, noinline)) static DWORD msg_strip_get(void) {
     if (!g_exe) return 0;
@@ -3373,10 +3725,9 @@ static void patch_action_hooks(void* exe) {
      incl. the TL/BL corner panels): x = rawx * g_world_scale
      (800/designW = 0.75 @16:9; the v41 full-16:9 scale; the TL/BL
      rows are full-width so their left clicks hit either way).
-   - kind 2 (multi-span rows >= 3 spans ending at ~800):
-       y < 92.3 (TR top bar): rawx >= 788.9 -> x = rawx - 266.67
-         clamped <= 799.5 (the right-anchor mapping, user-calibrated
-         zone x 1420..1920 y 0..166); below it the world scale.
+    - kind 2 (multi-span rows >= 3 spans ending at ~800):
+       TR top bar: pick_top_x keeps the left column, Background
+         and right-anchored Info buttons selectable on the same row.
        y >= 563.33 && rawx >= 955.56 (BR screenselect): the
          user-calibrated zone x 1720..1920 y 1014..1080 mapped into
          the panel's span via x = rawx - 218.05 (the v62 draw shift)
@@ -3431,39 +3782,92 @@ __attribute__((used, noinline)) static int pick_span_kind(DWORD this_, float y) 
     return 0;
 }
 
+/* v87: is this row's span table the TR top bar's? The TR rows =
+   0..5 / 5..80 / 80..523 / 523..794 / 794..800 - the 523..794 span
+   is unique to the TR strip. The TL alap column's TOP rows are ALSO
+   kind 2 (multi-span) but must stay on the world-scale mapping -
+   v84's purely geometric y<92.3 dead-zone killed them. */
+__attribute__((used, noinline)) static int row_is_tr(DWORD this_, float y) {
+    if (!this_ || !g_exe || IsBadReadPtr((void*)this_, 0x40)) return 0;
+    float div = *(float*)(g_exe + 0xb2e418 - 0x400000);
+    if (div < 0.01f || div > 100000.0f) return 0;
+    int count = *(int*)(this_ + 0x34);
+    int row = (int)(y / div);
+    if (row < 1 || row >= count) return 0;
+    DWORD rowBase = *(DWORD*)(this_ + 0x30);
+    if (!rowBase || IsBadReadPtr((void*)(rowBase + (DWORD)row * 0x18), 0x18)) return 0;
+    DWORD rowptr = rowBase + (DWORD)row * 0x18;
+    DWORD listBase = *(DWORD*)(rowptr + 8);
+    unsigned short idx = *(unsigned short*)(rowptr + 0);
+    DWORD mid = *(DWORD*)(this_ + 0x38);
+    DWORD spanT = 0;
+    if (mid && !IsBadReadPtr((void*)(mid + 4), 4)) spanT = *(DWORD*)(mid + 4);
+    int steps = 0;
+    int tr = 0;
+    while (idx != 0xffff && steps < 64) {
+        if (!listBase || IsBadReadPtr((void*)(listBase + (DWORD)idx * 4), 4)) return 0;
+        unsigned int entry = *(unsigned int*)(listBase + (DWORD)idx * 4);
+        unsigned short spanIdx = (unsigned short)(entry & 0xffff);
+        unsigned short next = (unsigned short)(entry >> 16);
+        if (spanIdx == 0xffff || !spanT || IsBadReadPtr((void*)(spanT + (DWORD)spanIdx * 8), 8)) return 0;
+        unsigned short smin = *(unsigned short*)(spanT + (DWORD)spanIdx * 8);
+        unsigned short smax = *(unsigned short*)(spanT + (DWORD)spanIdx * 8 + 2);
+        if (smin == 523 && smax == 794) tr = 1;
+        idx = next;
+        steps++;
+    }
+    return tr;
+}
+
+/* Starmap.inf: Background covers 0..800, Info owns [523,794).
+   Only the widget lookup needs a surrogate X in the extra space.
+   Keep it inside Background even where world scaling would hit Info;
+   the game still uses the real mouse coordinates for the destination. */
+static float pick_top_x(float rawx) {
+    float right = rawx - 2.0f * g_pick_shift;
+    if (right >= 523.0f) return right > 799.5f ? 799.5f : right;
+    float x = rawx * g_world_scale;
+    return x >= 523.0f ? 522.0f : x;
+}
+
+/* Track planet drags for moon-slot marking, including the 10s grace. */
+__attribute__((used, noinline)) static void band_hold_update(float rawx) {
+    int btn = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    if (!btn) {
+        if (g_band_hold) {
+            g_band_hold = 0;
+            g_row_ticks = GetTickCount() + 10000;
+        }
+    } else if (rawx * g_world_scale <= 80.0f) {
+        if (!g_band_hold) {
+            g_band_hold = 1;
+            g_row_ticks = GetTickCount() + 10000;
+        }
+    }
+}
+
 __attribute__((used)) static float pick_expand_a(DWORD this_, DWORD cebp, float y, float rawx) {
     (void)cebp;
     int kind = pick_span_kind(this_, y);
     float x;
+    band_hold_update(rawx);
     /* v67: the message screen's strip ([[msg+8]+0x38]) is right-anchored
        as a whole - its Accept/Decline row is multi-span (kind 0 would
        map it centered) while its Ok row is the kind-3 single span.
        The strip identity wins for every row. */
     if (this_ && this_ == msg_strip_get()) {
-        if (!g_msg_strip_logged) {
-            g_msg_strip_logged = 1;
-            char pm[96];
-            _snprintf(pm, sizeof(pm),
-                "== message strip 0x%X pick override active ==\n", this_);
-            log_line(pm);
-        }
         x = (rawx >= 816.67f) ? rawx - 266.67f : 2000.0f;
         return x;
     }
     if (kind == 2) {
-        if (y < 92.3f) { /* TR top bar rows: desired zone 788.9..1066.7 maps right-anchored */
-            if (rawx >= 788.9f) {
-                x = rawx - 266.67f;
-                if (x > 799.5f) x = 799.5f;
-            } else {
-                x = rawx * g_world_scale;  /* left of the TR: world objects stay alive */
-            }
+        if (y < 94.0f && row_is_tr(this_, y)) {
+            x = pick_top_x(rawx);
         } else if (y >= 563.33f && rawx >= 955.56f) { /* BR: desired zone x 1720..1920 y 1014..1080 */
             x = rawx - 218.05f;
             if (x > 799.5f) x = 799.5f;
             if (x < 678.5f) x = 678.5f;
         } else {
-            x = rawx * g_world_scale;  /* world objects: full 16:9 scale */
+            x = rawx * g_world_scale;  /* world objects + TL top rows: full 16:9 scale */
         }
     } else if (kind == 1) {
         x = rawx * g_world_scale;
@@ -3479,37 +3883,7 @@ __attribute__((used)) static float pick_expand_a(DWORD this_, DWORD cebp, float 
 }
 
 __attribute__((used)) static float pick_expand_b(DWORD this_, DWORD cebp, float y, float rawx) {
-    (void)cebp;
-    int kind = pick_span_kind(this_, y);
-    float x;
-    /* v67: same message-strip override as pick_expand_a */
-    if (this_ && this_ == msg_strip_get()) {
-        x = (rawx >= 816.67f) ? rawx - 266.67f : 2000.0f;
-        return x;
-    }
-    if (kind == 2) {
-        if (y < 92.3f) {
-            if (rawx >= 788.9f) {
-                x = rawx - 266.67f;
-                if (x > 799.5f) x = 799.5f;
-            } else {
-                x = rawx * g_world_scale;
-            }
-        } else if (y >= 563.33f && rawx >= 955.56f) {
-            x = rawx - 218.05f;
-            if (x > 799.5f) x = 799.5f;
-            if (x < 678.5f) x = 678.5f;
-        } else {
-            x = rawx * g_world_scale;
-        }
-    } else if (kind == 1) {
-        x = rawx * g_world_scale;
-    } else if (kind == 3) {
-        x = (rawx >= 816.67f) ? rawx - 266.67f : 2000.0f;
-    } else {
-        x = rawx - g_pick_shift;
-    }
-    return x;
+    return pick_expand_a(this_, cebp, y, rawx);
 }
 
 
@@ -3856,85 +4230,6 @@ static void patch_qol_d1ef2(void* exe) {
     *(DWORD*)(p + 1) = rel;
     VirtualProtect(p, 5, oldp, &oldp);
     log_line("== qol d1ef2 flag patched (0x7d1ef2) ==\n");
-}
-
-/* ---- v73 DIAG: game log capture (0x42A8AC) - the game's log writer
-   (prints "ZLib Error: %i Script: %s" / "%s Script not found" etc).
-   Every message is mirrored to proj_log.txt with its first two string
-   args. ---- */
-static DWORD g_diag_count = 0;
-
-static int sfx_printable(DWORD p) {
-    if (p < 0x10000 || p > 0x7FFE0000) return 0;
-    if (IsBadReadPtr((void*)p, 1)) return 0;
-    int i;
-    for (i = 0; i < 96; i++) {
-        char c = *(char*)(p + i);
-        if (c == 0) return 1;
-        if ((unsigned char)c < 32) return 0;
-    }
-    return 0;
-}
-
-__attribute__((used, noinline)) static void diag_logfmt(DWORD fmt, DWORD v1, DWORD v2, DWORD v3, DWORD v4) {
-    if (g_diag_count > 200) return;
-    if (!fmt || fmt < 0x10000 || fmt > 0x7FFE0000) return;
-    if (IsBadReadPtr((void*)fmt, 1)) return;
-    char buf[900];
-    int off = _snprintf(buf, sizeof(buf), "== GAMELOG: \"%s\"", (const char*)fmt);
-    if (sfx_printable(v1)) off += _snprintf(buf + off, sizeof(buf) - off, " a1=\"%s\"", (const char*)v1);
-    else off += _snprintf(buf + off, sizeof(buf) - off, " a1=0x%X", v1);
-    if (sfx_printable(v2)) off += _snprintf(buf + off, sizeof(buf) - off, " a2=\"%s\"", (const char*)v2);
-    else off += _snprintf(buf + off, sizeof(buf) - off, " a2=0x%X", v2);
-    if (sfx_printable(v3)) off += _snprintf(buf + off, sizeof(buf) - off, " a3=\"%s\"", (const char*)v3);
-    else if (v3) off += _snprintf(buf + off, sizeof(buf) - off, " a3=0x%X", v3);
-    if (sfx_printable(v4)) off += _snprintf(buf + off, sizeof(buf) - off, " a4=\"%s\"", (const char*)v4);
-    else if (v4) off += _snprintf(buf + off, sizeof(buf) - off, " a4=0x%X", v4);
-    off += _snprintf(buf + off, sizeof(buf) - off, "\n");
-    log_line(buf);
-    g_diag_count++;
-}
-
-__attribute__((naked)) static void stub_42a8ac(void) {
-    __asm__ volatile (
-        "pushal\n"
-        "movl 56(%esp), %ecx\n"
-        "pushl %ecx\n"
-        "movl 52(%esp), %ecx\n"
-        "pushl %ecx\n"
-        "movl 48(%esp), %ecx\n"
-        "pushl %ecx\n"
-        "movl 44(%esp), %ecx\n"
-        "pushl %ecx\n"
-        "movl 40(%esp), %ecx\n"
-        "pushl %ecx\n"
-        "call _diag_logfmt\n"
-        "addl $20, %esp\n"
-        "popal\n"
-        "pushl %ebp\n"            /* replay 55 8B EC 51 8B 45 08 */
-        "movl %esp, %ebp\n"
-        "pushl %ecx\n"
-        "movl 8(%ebp), %eax\n"
-        "jmp *_g_42a8ac_cont\n"
-    );
-}
-__attribute__((used)) static DWORD g_42a8ac_cont = 0x42a8b3;
-
-static void patch_gamelog_hook(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x42A8AC - 0x400000);
-    static const BYTE want[5] = {0x55, 0x8B, 0xEC, 0x51, 0x8B};
-    if (p[0] == 0xE9) return;
-    if (memcmp(p, want, 5) != 0) {
-        log_line("== gamelog hook bytes mismatch ==\n");
-        return;
-    }
-    DWORD rel = (DWORD)((BYTE*)&stub_42a8ac - (p + 5));
-    DWORD oldp;
-    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xE9;
-    *(DWORD*)(p + 1) = rel;
-    VirtualProtect(p, 5, oldp, &oldp);
-    log_line("== gamelog hook installed (0x42A8AC) ==\n");
 }
 
 /* ---- mid-function patch helper (5-byte jmp over the verified bytes) ---- */
@@ -4570,6 +4865,109 @@ static void patch_launch_ai3(void* exe) {
     log_line("== aimark patched (0x7c8347) ==\n");
 }
 
+/* ---- campaign AI arm (v74b): the campaign battle loader creates every
+   real empire's AI controller but never arms it the way the skirmish
+   launch does. FUN_00939090 (controller type setter, ECX = ctrl) is
+   called from the controller ctor for EVERY controller with the
+   game-mode type - by then [ctrl+0x2c] = empire and the loader has
+   already filled the empire's MaxShip/Spy/Special fields. The hook
+   identifies the target empire by those loader-written fields
+   (8/1/5 = our e3m3 Kariaks marker combo, unique to this mission's
+   level.inf edit) and forces type 2 (AI). FUN_00938fc8 (aimode
+   setter, called by script AISetMode) then forces aimode 3 (Attack
+   Normal) and clears the story fields (GuardSystem/OccupancySystem/
+   KillEmpire/GuardedEntity + names), so the free AI runs instead of
+   the story states. NOTE: do NOT patch inside FUN_0066154e itself -
+   0x663000..0x6A3000 is the DRM-protected block (see v71). ---- */
+__attribute__((used)) static int is_kariak_marker(DWORD ctrl) {
+    if (!ctrl || ctrl < 0x10000) return 0;
+    DWORD empire = 0;
+    if (!qol_rd(ctrl + 0x2c, &empire) || !empire || empire < 0x10000) return 0;
+    DWORD f34 = 0, f13c = 0, f140 = 0, f144 = 0;
+    if (!qol_rd(empire + 0x34, &f34) || (f34 & 0xff) == 0) return 0;
+    if (!qol_rd(empire + 0x13c, &f13c) || f13c != 8) return 0;
+    if (!qol_rd(empire + 0x140, &f140) || f140 != 1) return 0;
+    if (!qol_rd(empire + 0x144, &f144) || f144 != 5) return 0;
+    return 1;
+}
+
+/* FUN_00939090 prologue: 55 8B EC 83 EC 08, resume at +6 */
+__attribute__((naked)) static void wk_939090_arm(void) {
+    __asm__ volatile (
+        "pushal\n"
+        "movl 24(%esp), %eax\n"   /* saved ECX = ctrl */
+        "pushl %eax\n"
+        "call _is_kariak_marker\n"
+        "addl $4, %esp\n"
+        "testl %eax, %eax\n"
+        "jz 9f\n"
+        "movl $2, 36(%esp)\n"     /* override type arg with 2 */
+        "9:\n"
+        "popal\n"
+        "pushl %ebp\n"
+        "movl %esp, %ebp\n"
+        "subl $0x08, %esp\n"
+        "jmp *_g_939090_ret\n"
+    );
+}
+__attribute__((used)) static DWORD g_939090_ret = 0x939096;
+
+/* FUN_00938fc8 prologue: 55 8B EC 83 EC 14, resume at +6.
+   v74f: ONLY the aimode arg override - the story-field
+   zeroing (v74c) crashed the game (NULL name strings used later by
+   the story executor). */
+__attribute__((naked)) static void wk_938fc8_arm(void) {
+    __asm__ volatile (
+        "pushal\n"
+        "movl 24(%esp), %eax\n"   /* saved ECX = ctrl */
+        "pushl %eax\n"
+        "call _is_kariak_marker\n"
+        "addl $4, %esp\n"
+        "testl %eax, %eax\n"
+        "jz 9f\n"
+        "movl $3, 36(%esp)\n"     /* override aimode arg with 3 */
+        "9:\n"
+        "popal\n"
+        "pushl %ebp\n"
+        "movl %esp, %ebp\n"
+        "subl $0x14, %esp\n"
+        "jmp *_g_938fc8_ret\n"
+    );
+}
+__attribute__((used)) static DWORD g_938fc8_ret = 0x938fce;
+
+static void patch_campaign_aiarm(void* exe) {
+    static int attempted;
+    if (attempted) return;
+    attempted = 1;
+    BYTE* p1 = (BYTE*)exe + (0x939090 - 0x400000);
+    BYTE* p2 = (BYTE*)exe + (0x938fc8 - 0x400000);
+    static const BYTE w1[5] = {0x55, 0x8B, 0xEC, 0x83, 0xEC};
+    if (p1[0] != 0xE9 && memcmp(p1, w1, 5) == 0) {
+        DWORD rel = (DWORD)((BYTE*)&wk_939090_arm - (p1 + 5));
+        DWORD oldp;
+        VirtualProtect(p1, 5, PAGE_EXECUTE_READWRITE, &oldp);
+        p1[0] = 0xE9;
+        *(DWORD*)(p1 + 1) = rel;
+        VirtualProtect(p1, 5, oldp, &oldp);
+        log_line("== campaign-aiarm patched (0x939090) ==\n");
+    } else {
+        log_line("== campaign-aiarm bytes mismatch (0x939090) ==\n");
+    }
+    /* 0x938fc8 hook re-enabled (v74f) - aimode override only, no field writes */
+    if (p2[0] != 0xE9 && memcmp(p2, w1, 5) == 0) {
+        DWORD rel = (DWORD)((BYTE*)&wk_938fc8_arm - (p2 + 5));
+        DWORD oldp;
+        VirtualProtect(p2, 5, PAGE_EXECUTE_READWRITE, &oldp);
+        p2[0] = 0xE9;
+        *(DWORD*)(p2 + 1) = rel;
+        VirtualProtect(p2, 5, oldp, &oldp);
+        log_line("== campaign-aiarm patched (0x938fc8) ==\n");
+    } else {
+        log_line("== campaign-aiarm bytes mismatch (0x938fc8) ==\n");
+    }
+}
+
 /* ---- the whole AI extension, gated by [QoL] QoLFeaturesEnabled ---- */
 static void patch_ai_qol(void* exe) {
     if (!g_qol_enabled) return;
@@ -4580,6 +4978,7 @@ static void patch_ai_qol(void* exe) {
     patch_ai_edits(exe);
     patch_launch_ai3(exe);
     patch_qol_d1ef2(exe);
+    patch_campaign_aiarm(exe); /* v74e: 939090 hook only (bisect) */
 }
 
 static LONG WINAPI g_crash_filter(PEXCEPTION_POINTERS ep) {
@@ -4652,7 +5051,7 @@ static DWORD WINAPI worker(LPVOID arg) {
         FILE* f = fopen("C:\\Users\\Nova\\haegemonia-mod\\proj_log.txt", "w");
         if (f) fclose(f);
     }
-    log_line("== hook DLL loaded (release-1.0) ==\n");
+    log_line("== hook DLL loaded (" HG_BUILD_ID ") ==\n");
     HMODULE exe = GetModuleHandleA(NULL);
     g_exe = (BYTE*)exe;
     load_config();
@@ -4660,7 +5059,7 @@ static DWORD WINAPI worker(LPVOID arg) {
        run before the W/H wait below finishes) - patch immediately. */
     patch_sound_fix(exe);
     patch_effect_guard(exe);
-    patch_gamelog_hook(exe);
+    patch_occ_compute(exe);
     g_pScreenW = (DWORD*)((BYTE*)exe + 0xc5127c - 0x400000);
     g_pScreenH = (DWORD*)((BYTE*)exe + 0xc51280 - 0x400000);
     validate_reg_resolution();
@@ -4743,6 +5142,7 @@ static DWORD WINAPI worker(LPVOID arg) {
         patch_ai_qol(exe);
         patch_sound_fix(exe);
         patch_effect_guard(exe);
+        patch_occ_compute(exe);
     }
     return 0;
 }

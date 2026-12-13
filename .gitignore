@@ -1,28 +1,14 @@
-# Build artifacts
 *.dll
 *.exe
-*.o
-*.obj
-*.class
-
-# ...but keep the prebuilt small SCP editor
-!tools/scp/scpeditor.exe
-
-# Logs
+*.res
 *.log
-refl_log.txt
-
-# Ghidra / RE generated outputs (regenerable via re/scripts)
-*report.txt
-*.dis
-*.bin
-memdump_*
-
-# Windows junk
-Thumbs.db
-Desktop.ini
-$RECYCLE.BIN/
-
-# Font tool backups
-*.bak1x
-*.bakMOD
+*.o
+*.zip
+.hook-build/
+tools/bin/
+proj_log.txt
+stable/
+research/
+ghidra-proj/
+decoded*/
+assets/*/Payload/

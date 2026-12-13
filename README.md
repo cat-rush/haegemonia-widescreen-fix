@@ -1,97 +1,76 @@
-# Haegemonia: Legions of Iron — Widescreen Fix (source)
+# Haegemonia: Legions of Iron — Widescreen Fix
 
-!!! ALL IS MADE USING DEEPSEEK BY A PERSON WHO HAS NO CLUE IN PROGRAMMING !!!
+Play the **Windows Steam edition of Haegemonia: Legions of Iron** in 16:9 at 1920×1080, 2560×1440 or 3840×2160. The fix widens the view while keeping the interface, text and mouse targets in proportion.
 
-Source repository of the widescreen mod for the 2002 classic *Haegemonia:
-Legions of Iron* (Steam v1.10): true 16:9 at 1080p/1440p/4K without
-stretching, 2x-resolution fonts, every UI element and clickable area
-re-anchored for widescreen, crisp mouse camera rotation and an optional
-8-player AI extension.
+**Source: 1.1-v90-stable** · [Releases](https://github.com/cat-rush/haegemonia-widescreen-fix/releases) · [Installation](assets/release-1.1/README.txt) · [Manual setup and removal](assets/release-1.1/MANUAL.txt) · [Modding tools](tools/README.md)
 
-Everything here was produced by reverse-engineering the game binary — no
-original game code or assets are redistributed, only this project's own
-hook, tools and documentation.
+![Haegemonia running with the widescreen fix](screenshots/Game_20F88KtIcN.jpg)
 
-## How it works
+## What's in 1.1
 
-The mod is a **proxy DLL**: it ships as `binkw32.dll` and forwards the
-game's Bink video calls to the renamed original (`bink_orig.dll`) while
-hooking the game from `DllMain`. All fixes live in one file, `hghook.c`,
-organized as:
+- **Interface:** higher-resolution fonts, corrected hover labels, aligned panel controls and more accurate planet and moon selection.
+- **Graphics:** restored flare occlusion, a new star texture and a fix for the background changing scale when messages open.
+- **Campaign:** 116 missing ship and hero name entries in each of five Steam languages. Some names were reconstructed from the Russian edition.
+- **Controls and skirmish:** adjustable camera response and sensitivity, optional overlapping map labels, and up to seven AI opponents on suitable maps.
+- **Sound:** fallback handling for DirectSound errors that could interrupt a session.
 
-- drawing choke-point hooks (text queue, glyph/icons, plain quads)
-- clickable-area picker remapping
-- file-read interception (3D corner panels, the back arrow)
-- D3D8 device hooking (resolution list, scene-view shifts)
-- font metric patching (per-atlas scale detection)
-- gameplay QoL patches (AI players 0-7, mouse rotation)
+[More screenshots](screenshots/)
 
-## Building
+## Install or upgrade
 
-Requires a 32-bit MinGW GCC (tested with [w64devkit](https://github.com/skeeto/w64devkit)):
+Use the **Widescreen Fix** ZIP from [Releases](https://github.com/cat-rush/haegemonia-widescreen-fix/releases). Check the version on the download: the instructions below describe **1.1**. GitHub's automatic source archives lack the packaged DLLs and game assets.
 
+1. In Steam, open **Properties → General → Language**. Let the download finish and close the game.
+2. Extract the mod ZIP into its own folder. Run `Install.bat`, check the game folder and detected language, then confirm. Setup saves the files it replaces, including local dgVoodoo components, in `Nx-Widescreen-1.1-Backup` beside `Game.exe`.
+3. Launch the game and select your resolution. The main menu shows `widescreen-fix 1.1-v90-stable by .Nx` next to the game's version.
+
+**To remove the mod**, close the game and run `Uninstall.bat` from the extracted package. Keep the backup folder until removal. Uninstall before changing languages or reinstalling. If you prefer to copy files yourself, use the [manual guide](assets/release-1.1/MANUAL.txt) for both installation and removal.
+
+### Compatibility and languages
+
+The target is **Steam v1.10 for Windows**. Setup checks the executable and original Bink library. This build doesn't support the Russian 1.07 executable or *The Solon Heritage*.
+
+Setup detects **English, French, German, Italian or Spanish** and adds missing names to the selected language's text table. It preserves existing translations. English campaign names were verified in gameplay. The other four languages passed simulated installer tests; their actual Steam builds and gameplay still need verification.
+
+## Settings
+
+Edit [hghook.ini](hghook.ini) beside `Game.exe` with the game closed. Restart to apply changes.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `RotationBoost` | `3.2` | Higher values make the camera settle faster. |
+| `RotationSens` | `0.025` | Lower values require more mouse movement to rotate. |
+| `OverlappingLabels` | `1` | Set to `0` to have map labels avoid each other. |
+| `QoLFeaturesEnabled` | `1` | Enables the expanded skirmish setup. For the original setup, set `0` and restore the original `Inf\Prism\Start.inf`. |
+
+Flare restoration and the build label are built into the DLL.
+
+## Modding tools
+
+The **Modding Tools** package is independent of the widescreen fix. Keep the map editor and INF converter in the same folder. Back up your game data before saving changes.
+
+| Tool | Purpose |
+| --- | --- |
+| [Script editor](tools/script/) | Edit mission trees, events and packed `.scp` scripts. |
+| [Map editor](tools/map/) | Create, edit and validate `level.inf` maps. |
+| [Invention editor](tools/invention/) | Edit inventions, the tech tree and associated text. |
+| [Font editor](tools/font/) | Edit `.chr` glyphs and build font atlases. |
+| [INF converter](tools/inf/) | Inspect and convert binary and text INF data. |
+
+## Build from source
+
+Install [w64devkit](https://github.com/skeeto/w64devkit) with 32-bit GCC support in `C:\w64devkit` or add its `bin` folder to `PATH`. From the project root in PowerShell:
+
+```powershell
+.\build.bat check    # Compile and link the hook without keeping a DLL
+.\build.bat          # Build binkw32.dll in the project root
+.\tools\build.bat    # Build all five applications into tools\bin
 ```
-gcc -m32 -shared -O2 hghook.c proxy.def -o binkw32.dll
-```
 
-or run `build.bat` (which also copies the result into the game folder).
+[hghook.c](hghook.c) implements the fix. The 32-bit proxy uses `proxy.def`, `stubs.inc` and `resolve.inc` to forward video calls to the game's original Bink library. Builds are local. For a full installation, use the matching release package; the installer source expects its packaged `Payload` directory.
 
-## Repository layout
+See the [technical reference](DECOMPILE.md), [map format](MAP_SUBPROJECT.md), [scripting guide](SCRIPTING_REFERENCE.md) and [campaign name table](assets/release-1.1/CampaignNames.tsv).
 
-```
-hghook.c            the entire mod - every fix, heavily commented
-proxy.def           Bink export forwarding table
-stubs.inc           assembler helpers used by the hook
-resolve.inc         runtime address resolution helpers
-Start.inf.mod       the modded Start.inf (8 AI-player rows, QoL feature)
-hghook.ini          configuration example
-docs/               project documentation
-  HANDOFF.md          the project diary: every fix, all addresses, traps
-  AI_PLAYERS.md       the AI 0-7 extension, full story + patch inventory
-  SCRIPTING_REFERENCE.md   brief guide how to understand .scp game scripts
-tools/font/         CHR font tool (rebuilds/replaces .chr fonts at
-                    1x/2x/4x from any system font) + font scaler
-tools/inf/          InfTool - the .inf packer/unpacker (sources)
-tools/scp/          ScpEditor - the small SCP mission-script editor
-tools/scanners/     small C scanners used during reverse-engineering
-re/scripts/         the Ghidra headless scripts (Java) + runners used to
-                    decompile/disassemble every function documented in
-                    HANDOFF.md - the research toolchain
-assets/fonts/       the current .chr fonts + their atlas pages
-screenshots/        the game running with the mod
-```
+## Credits and license
 
-## Rebuilding the fonts
-
-`tools/font/run_chrtool.bat` builds `chrtool.exe` (needs `stb_image.h`,
-w64devkit). Open a `.chr`, edit glyph rects or build a new font from any
-system font at 1x/2x/4x.
-
-## Reverse-engineering toolchain
-
-`re/scripts/` contains ~500 Ghidra headless scripts (each `X.java` +
-`run_X.bat` pair dumps/disassembles one function or region). Project
-setup: Ghidra 12.x, `analyzeHeadless.bat` against a copy of `Game.exe`,
-`-noanalysis`, `-postScript <name>`. `docs/HANDOFF.md` documents every
-address, the mental model of the rendering pipeline, and the traps that
-were hit along the way.
-
-## Installation (end users)
-
-1. Rename the game's original `binkw32.dll` to `bink_orig.dll`.
-2. Copy `binkw32.dll` (built above) + `hghook.ini` next to `Game.exe`.
-3. Copy `Start.inf.mod` over `Inf\Prism\Start.inf` (8-player setup).
-4. Copy `assets/fonts/*` into `GFX\Font\`.
-5. Pick 1920x1080 / 2560x1440 / 3840x2160 in the game's options.
-
-Uninstall: delete `binkw32.dll` + `hghook.ini`, rename `bink_orig.dll`
-back, restore the original `Start.inf` and fonts.
-
-## Configuration
-
-See the comments inside `hghook.ini` — sections `[MapLabels]`, `[QoL]`,
-`[RotationSmooth]` and `[Suffix]`.
-
-## License
-
-[MIT](LICENSE)
+Unofficial mod by **.Nx**, developed with AI assistance. Project code and documentation are covered by the [MIT license](LICENSE). Game content belongs to its respective owners. The graphics wrapper is [d3d8to9](https://github.com/crosire/d3d8to9) by Patrick Mours ([license](assets/release-1.1/D3D8TO9-LICENSE.txt)).

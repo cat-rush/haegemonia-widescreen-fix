@@ -1,0 +1,106 @@
+Haegemonia: Legions of Iron | Widescreen Fix 1.1 by .Nx
+Manual installation and removal | Steam v1.10, Windows
+
+Use this guide if you prefer to copy files yourself. If you already ran
+Install.bat, use Uninstall.bat first. A manual install does not create
+the backup index needed by Uninstall.bat.
+
+1. Prepare and back up
+----------------------
+Choose the language in Steam > Library > Haegemonia > Properties > General
+> Language. Let the download finish and close the game. Extract this ZIP
+outside the game folder. In Steam, use Manage > Browse local files to find
+the folder containing Game.exe. All destinations below are relative to it.
+
+Check compatibility in README.txt first. If setup reported an unsupported
+Game.exe or original Bink library, do not bypass that check by copying files.
+
+Make a backup folder outside the game. Preserve the relative paths of:
+
+  - Every existing file with the same path as a file inside Payload.
+    Files.sha256 lists the 28 relative paths after their checksums.
+  - bink_orig.dll, if present, and the graphics files in step 2.
+  - The active language's GameText patch file in step 4, if present.
+
+Note which files did not exist before installing. You will remove only
+those additions when uninstalling. Keep the backup and extracted ZIP.
+
+2. Prepare Bink and remove conflicting wrappers
+----------------------------------------------
+On a clean copy, rename the game's original binkw32.dll to bink_orig.dll.
+On an upgrade, keep the existing original bink_orig.dll. Never rename a
+previous mod DLL over it. If you have lost the original, restore it from
+your backup or Steam before continuing.
+
+Move these files out of the GAME folder if present, keeping them in your
+backup. Leave Windows system directories alone.
+
+  D3D8.dll     D3D9.dll     D3DImm.dll     DDraw.dll
+  dgVoodoo.conf             dgVoodooCpl.exe
+
+The new d3d8.dll uses Direct3D 9. Leaving dgVoodoo's D3D9.dll beside
+Game.exe can keep the old wrapper active. On Windows, D3D8.dll and
+d3d8.dll refer to the same file.
+
+3. Copy the mod
+---------------
+Open Payload and copy its CONTENTS beside Game.exe. Merge directories and
+replace matching files. Do not replace whole directories or copy Payload
+as a subfolder. The top-level items to copy are:
+
+  binkw32.dll   d3d8.dll   hghook.ini   GFX\   Inf\   Shaders\
+
+Check for bink_orig.dll and binkw32.dll next to Game.exe, and for
+GFX\Textures\Star-Loop.dds. The release settings replace an existing INI;
+reapply personal settings from your backup if needed.
+
+4. Restore campaign ship and hero names
+---------------------------------------
+Choose ONE file in Manual-Names and match it to your Steam language.
+The destination paths below start inside Game_Inf\GameText\.
+
+  Source          Destination
+  English.txt     English\GAMETEXT_PATCH_E.txt
+  German.txt      German\GAMETEXT_PATCH_G.txt
+  French.txt      French\GAMETEXT_PATCH_F.txt
+  Italian.txt     Italian\GAMETEXT_PATCH_I.txt
+  Spanish.txt     Spanish\GAMETEXT_PATCH_S.txt
+
+The source files contain only the 116 name entries. Do NOT overwrite an
+existing patch table with a source file. Open the source as Windows-1252
+in a plain-text editor. Append its contents on a new line at the end of
+the destination. Keep the existing file encoding and line endings. If the
+destination does not exist in the active language folder, copy the source
+there and rename it to the destination filename.
+
+Each [JAPAN_941] style header and the name below it form one entry. Skip
+entries already defined in your language's patch, dialogue or GameText
+tables. If you have custom translations, automatic installation handles
+this merge and uses local character spellings where available.
+
+5. Check the result
+-------------------
+Launch the game. Look for "widescreen-fix 1.1-v90-stable by .Nx" on the
+main menu and choose a 16:9 resolution. To check names, start Earth 2
+before the first Martian wave. In English the fighters read "Interceptor".
+
+Manual uninstall
+----------------
+1. Close the game. Keep copies of any recent edits you want to retain.
+2. Restore the original GameText patch file from step 1. If you created
+   a new one in step 4, remove it. If other mods changed the table later,
+   remove just the header/name pairs you added instead.
+3. For each file in Payload, restore its backup to the matching game path.
+   If it did not exist before installation, remove the mod's file. Never
+   delete the entire GFX, Inf or Shaders folder.
+4. Restore the graphics files moved in step 2. On a clean install, check
+   that the original binkw32.dll is back before removing the extra
+   bink_orig.dll. If the original was only renamed, remove the mod's
+   binkw32.dll and rename bink_orig.dll back to binkw32.dll instead.
+   On an upgrade, restore both Bink files to their pre-install state.
+5. If backups are missing, Steam > Properties > Installed Files > Verify
+   integrity can restore stock files but may reset other mods and leave
+   added files behind. Keep your saves and unrelated files intact.
+
+To switch languages, uninstall first, change language in Steam, wait for
+the download and reinstall using the new language's name file.
