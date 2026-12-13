@@ -7,10 +7,11 @@ $payload = Join-Path $PSScriptRoot 'Payload'
 $backupName = 'Nx-Widescreen-1.1-Backup'
 $gameHash = '54E0F8F7571E04E4793A4496E437C1D1E51066D98B0366EBDA384C695843CD52'
 $binkHash = '892A51C4056EFCB22297A3B44A3491E3F5888F28B08ED1B17030F24ACFFEDB44'
-$manifestHash = '0f2c972515233dda4e6f5049301f6b0c7714690e78fe524a32213d7e899a990b'
-$translations = Join-Path $PSScriptRoot 'CampaignNames.tsv'
-$translationHash = '120dc81674e44ad0bda38341fbefb1a85f9ee139b30fff460dba1aa5b7284957'
-$languages = [ordered]@{English='E'; German='G'; French='F'; Italian='I'; Spanish='S'}
+$manifestHash = '756cc0c93e3f90dace69c574f7438f8a5d4416215bc1083208dbfc5fe692b709'
+$textList = 'Game_Inf\GameText\gametexts.inf'
+$sharedNames = 'Game_Inf\GameText\MISSING.txt'
+$stockListHash = 'e5f4a975d7e148f8de5cf16105b85d3123b3729e4d54904245deb8d270f3628b'
+$fraktalHash = 'c0a665ad298272aa8e73b3ad183b86b12a147c3425273ad8c95bbb4bab18cfa5'
 
 function Find-Game {
     $steam = Get-ItemPropertyValue 'HKCU:\Software\Valve\Steam' SteamPath -ErrorAction SilentlyContinue
@@ -71,88 +72,34 @@ function Set-GameFile($name, $source, $hash) {
     if ((Hash-File $dest) -ne $hash) { throw "Verification failed: $dest" }
 }
 
-function Text-Path($language) {
+function Legacy-TextPath($language) {
+    $languages = @{English='E'; German='G'; French='F'; Italian='I'; Spanish='S'}
     if (!$languages.Contains($language)) { throw "Unsupported language: $language" }
     return "Game_Inf\GameText\$language\GAMETEXT_PATCH_$($languages[$language]).txt"
 }
 
-function Find-Language {
-    # More than one text folder can be present in a single Steam depot.
-    $available = @(foreach ($lang in $languages.Keys) {
-        $table = Text-Path $lang
-        if ([IO.File]::Exists("$game\$table") -or
-            [IO.File]::Exists("$game\Game_Inf\GameText\$lang\GAMETEXT_$($languages[$lang]).txt")) { $lang }
-    })
-    if (!$available.Count) { throw 'No supported GameText tables found. Check the game folder and Steam download.' }
-    $common = Split-Path $game
-    $acf = Join-Path (Split-Path $common) 'appmanifest_294770.acf'
-    if ((Split-Path $common -Leaf) -eq 'common' -and [IO.File]::Exists($acf)) {
-        $config = [IO.File]::ReadAllText($acf)
-        $install = [regex]::Match($config, '(?i)"installdir"\s*"([^"]+)"')
-        if ($install.Groups[1].Value -eq (Split-Path $game -Leaf)) {
-            foreach ($section in 'MountedConfig','UserConfig') {
-                $match = [regex]::Match($config, '(?i)"' + $section + '"\s*\{[^{}]*?"language"\s*"([^"]+)"')
-                if (!$match.Success) { continue }
-                $selected = $match.Groups[1].Value
-                foreach ($lang in $available) { if ($lang -eq $selected) { return $lang } }
-                throw "Steam selected '$selected' but its GameText files are unavailable. Finish the Steam download first."
-            }
+function Check-GameText {
+    # FraktalTMG's shared table is loaded by every language. Never replace a
+    # custom list or create a backup that would restore a dangling reference.
+    $list = Hash-File "$game\$textList"
+    $missing = Hash-File "$game\$sharedNames"
+    if ($list -notin @($stockListHash,$wanted[$textList])) {
+        throw "Missing or custom $textList. Restore the original Steam file first."
+    }
+    if ($missing -notin @('-', $fraktalHash, $wanted[$sharedNames])) {
+        throw "Custom $sharedNames found. Back up your changes and restore the stock GameText setup first."
+    }
+    if ($list -eq $wanted[$textList] -and $missing -eq '-') {
+        throw 'gametexts.inf requires MISSING.txt. Restore the original manifest or the missing file before installing.'
+    }
+    foreach ($lang in 'English','German','French','Italian','Spanish') {
+        $path = Legacy-TextPath $lang
+        Check-Path $game $path
+        if ([IO.File]::Exists("$game\$path") -and
+            [IO.File]::ReadAllText("$game\$path") -match '(?im)^\[JAPAN_(94[1-9]|9[5-9]\d|10[0-4]\d|105[0-6])\]') {
+            throw "Existing campaign names in $path. Remove the earlier name patch first (see MANUAL.txt)."
         }
     }
-    if ($available.Count -eq 1) { return $available[0] }
-    $gfx = @($available | Where-Object { [IO.Directory]::Exists("$game\GFX_$_") })
-    if ($gfx.Count -eq 1) { return $gfx[0] }
-    $choice = Read-Host "Multiple languages detected. Type the active language ($($available -join ', '))"
-    foreach ($lang in $available) { if ($choice.Trim() -eq $lang) { return $lang } }
-    throw 'No matching language selected.'
-}
-
-function Read-GameText($path) {
-    if (![IO.File]::Exists($path)) { return '' }
-    $bytes = [IO.File]::ReadAllBytes($path)
-    if ($bytes -contains 0) { throw "Unsupported GameText encoding: $path" }
-    if ($bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191) {
-        return [Text.Encoding]::UTF8.GetString($bytes,3,$bytes.Length-3)
-    }
-    return [Text.Encoding]::GetEncoding(1252).GetString($bytes)
-}
-
-function Merge-Names($original, $dest) {
-    $folder = "$game\Game_Inf\GameText\$language"
-    $code = $languages[$language]
-    $keys = @{}
-    foreach ($path in @("$folder\Dialogue_$code.txt", "$folder\GAMETEXT_$code.txt", "$folder\GAMETEXT_NEW_$code.txt", $original)) {
-        $text = Read-GameText $path
-        foreach ($m in [regex]::Matches($text, '(?m)^\[([^\]\r\n]+)\][ \t]*\r?\n([^\r\n]*)')) {
-            $keys[$m.Groups[1].Value] = $m.Groups[2].Value.Trim()
-        }
-    }
-    # Prefer the game's own spelling from the active language for known characters.
-    $native = @{969='INIT_08';975='INIT_05';1003='INIT_12';1004='INIT_07';1028='PR_N_MINEL'}
-    $namesById = @{}
-    foreach ($row in (Import-Csv -LiteralPath $translations -Delimiter "`t" -Encoding UTF8)) {
-        foreach ($id in $row.IDs.Split(',')) { $namesById.Add([int]$id, $row.$language) }
-    }
-    $extra = foreach ($id in 941..1056) {
-        if (!$namesById[$id]) { throw "Missing translation: $language JAPAN_$id" }
-        if ($keys.ContainsKey("JAPAN_$id")) { continue }
-        $label = $namesById[$id]
-        if ($native.ContainsKey($id) -and $keys[$native[$id]] -and $keys[$native[$id]] -notmatch '^[\[#]') {
-            $label = $keys[$native[$id]]
-        }
-        "[JAPAN_$id]`r`n$label`r`n"
-    }
-    # Copy existing bytes verbatim, then append in the table's encoding.
-    $encoding = [Text.Encoding]::GetEncoding(1252)
-    if ([IO.File]::Exists($original)) {
-        $bytes = [IO.File]::ReadAllBytes($original)
-        [IO.File]::WriteAllBytes($dest, $bytes)
-        if ($bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191) {
-            $encoding = [Text.Encoding]::UTF8
-        }
-        if ($extra -and $bytes.Length -and $bytes[-1] -ne 10) { [IO.File]::AppendAllText($dest, "`r`n", $encoding) }
-    }
-    [IO.File]::AppendAllText($dest, ($extra -join ''), $encoding)
 }
 
 function Save-Originals {
@@ -166,8 +113,7 @@ function Save-Originals {
             if ($hash -ne '-') { Copy-Checked $src (Join-Path $stage $name) $hash }
             $hash
         }
-        # The language is covered by the same checksum as the ordered file hashes.
-        [IO.File]::WriteAllLines("$stage\originals.txt", [string[]](@("Language=$language") + $hashes))
+        [IO.File]::WriteAllLines("$stage\originals.txt", [string[]](@('SharedNames=1') + $hashes))
         [IO.File]::WriteAllText("$stage\checksum.txt", (Hash-File "$stage\originals.txt"))
         [IO.Directory]::Move($stage, $backup)
     } finally { if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage,$true) } }
@@ -180,16 +126,21 @@ function Restore-Originals([bool]$saveChanges) {
         throw "Damaged backup index: $backup"
     }
     $hashes = [IO.File]::ReadAllLines("$backup\originals.txt")
-    # Restore the original selection, even if Steam now mounts another language.
-    # Earlier 1.1 backups contain just 34 common hashes, or 35 including English.
-    $names = $commonNames
+    # Legacy 1.1: 34 common hashes and optionally one language-specific file.
+    # The new format adds the shared table, then its manifest, in that order.
+    $names = @($wanted.Keys)
     $table = $null
-    if ($hashes[0] -match '^Language=(.+)$') {
-        $table = Text-Path $Matches[1]
+    if ($hashes[0] -eq 'SharedNames=1') {
         $hashes = $hashes[1..($hashes.Count-1)]
-    } elseif ($hashes.Count -eq ($commonNames.Count + 1)) {
-        $table = Text-Path 'English'
-        $wanted[$table] = 'b927aae7f54378397c9e6b9df67f089b1b8f8278d212bc1fb26dc134e7cdd838'
+    } else {
+        $names = $names[0..33]
+        if ($hashes[0] -match '^Language=(.+)$') {
+            $table = Legacy-TextPath $Matches[1]
+            $hashes = $hashes[1..($hashes.Count-1)]
+        } elseif ($hashes.Count -eq 35) {
+            $table = Legacy-TextPath 'English'
+            $wanted[$table] = 'b927aae7f54378397c9e6b9df67f089b1b8f8278d212bc1fb26dc134e7cdd838'
+        }
     }
     if ($table) {
         Check-Path $game $table
@@ -267,15 +218,8 @@ function Run-Setup {
             throw "Missing or damaged payload: $name. Extract the complete ZIP again."
         }
     }
-    $commonNames = @($wanted.Keys)
-    if ($Action -eq 'Install') {
-        if ((Hash-File $translations) -ne $translationHash) { throw 'Missing or damaged CampaignNames.tsv. Extract the complete ZIP again.' }
-        $language = Find-Language
-        $table = Text-Path $language
-        $wanted[$table] = '-'
-        Write-Host "Campaign names: $language ($table)"
-    }
     $names = @($wanted.Keys)
+    if ($names[-2] -ne $sharedNames -or $names[-1] -ne $textList) { throw 'Invalid GameText installation order.' }
     foreach ($name in $names) { Check-Path $game $name }
     Write-Host "Destination: $game"
     if ($Action -eq 'Uninstall') {
@@ -285,6 +229,7 @@ function Run-Setup {
         Write-Host 'Uninstalled. Previous game files restored and verified.'
         return
     }
+    Check-GameText
     $orig = Hash-File "$game\bink_orig.dll"
     if ($orig -ne $binkHash -and ($orig -ne '-' -or (Hash-File "$game\binkw32.dll") -ne $binkHash)) {
         throw 'Original Steam Bink DLL not found or bink_orig.dll is incorrect. Check your backup or verify the game in Steam.'
@@ -292,15 +237,9 @@ function Run-Setup {
     Write-Host 'Setup backs up affected files, replaces the local graphics wrappers and installs the release settings.'
     if ((Read-Host 'Install now? [y/N]') -ne 'y') { return }
     Save-Originals
-    $merged = $null
     try {
-        $merged = [IO.Path]::GetTempFileName()
-        Merge-Names "$backup\$table" $merged
-        $wanted[$table] = Hash-File $merged
-        [IO.File]::WriteAllText("$backup\merged.sha256", $wanted[$table])
         foreach ($name in $names) {
             $source = Join-Path $payload $name
-            if ($name -eq $table) { $source = $merged }
             if ($name -eq 'bink_orig.dll') { $source = Join-Path $backup 'binkw32.dll' }
             Set-GameFile $name $source $wanted[$name]
         }
@@ -312,8 +251,6 @@ function Run-Setup {
         Write-Host "Install failed: $failure. Restoring previous files..."
         Restore-Originals $false
         throw 'Installation rolled back.'
-    } finally {
-        if ($merged) { [IO.File]::Delete($merged) }
     }
     Write-Host "Installed and verified. Keep this backup for Uninstall.bat: $backup"
 }
