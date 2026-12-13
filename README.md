@@ -20,11 +20,8 @@ Play the **Windows Steam edition of Haegemonia: Legions of Iron** in 16:9 at 192
 
 Download **[release-1.1.zip](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/download/v1.1/release-1.1.zip)**. GitHub's automatic source archives lack the packaged DLLs and game assets.
 
-**Already installed 1.1?** Close the game, uninstall the earlier copy, and extract the revised ZIP into a fresh folder. Manual installs must first restore the earlier language-specific patch file. The updated package contains `Payload/Game_Inf/GameText/MISSING.txt`; the menu build ID is unchanged.
-
-1. In Steam, open **Properties → General → Language**. Let the download finish and close the game.
-2. Extract the mod ZIP into its own folder. Run `Install.bat` and confirm the game directory. Setup saves the files it replaces, including local dgVoodoo components, in `Nx-Widescreen-1.1-Backup` beside `Game.exe`.
-3. Launch the game and select your resolution. The main menu shows `widescreen-fix 1.1-v90-stable by .Nx` next to the game's version.
+1. Extract the mod ZIP into its own folder. Run `Install.bat` and confirm the game directory. Setup saves the files it replaces, including local dgVoodoo components, in `Nx-Widescreen-1.1-Backup` beside `Game.exe`.
+2. Launch the game and select your resolution. The main menu shows `widescreen-fix 1.1-v90-stable by .Nx` next to the game's version.
 
 **To remove the mod**, close the game and run `Uninstall.bat` from the extracted package. Keep the backup folder until removal. Uninstall before changing languages or reinstalling. If you prefer to copy files yourself, use the [manual guide](assets/release-1.1/MANUAL.txt) for both installation and removal.
 
