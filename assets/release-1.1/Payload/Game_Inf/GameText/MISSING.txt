@@ -1,113 +1,132 @@
+** MISSING SHIP NAME FIXES
+** E1M2
 [JAPAN_941]
-Abfangjäger
+Whip
 [JAPAN_942]
-Abfangjäger
+Jezebel
 [JAPAN_943]
-Angreifer
+Pig 1
 [JAPAN_944]
-Angreifer
+Pig 2
+
+** E1M3
 [JAPAN_945]
-Angreifer
+Helios-I
 [JAPAN_946]
-Angreifer
+Helios-II
 [JAPAN_947]
-Abfangjäger
+Helios-III
 [JAPAN_948]
-Angreifer
+IGC-I
 [JAPAN_949]
-Angreifer
+IGC-II
 [JAPAN_950]
-Abfangjäger
+Tassos-I
+** intentionally duplicate
 [JAPAN_951]
-Angreifer
+IGC-II
+
+** E1M4
 [JAPAN_952]
-Angreifer
+Knife
 [JAPAN_953]
-Angreifer
+Shield
 [JAPAN_954]
-Angreifer
+Boxer
+
+** E1M5
 [JAPAN_955]
-Plünderer
+Executor - I
 [JAPAN_956]
-Plünderer
+Executor - II
 [JAPAN_957]
-Plünderer
+Executor - III
 [JAPAN_958]
-Abfangjäger
+Sentry 1
 [JAPAN_959]
-Abfangjäger
+Sentry 2
+
+** M1M2
 [JAPAN_960]
-Abfangjäger
+Cats
 [JAPAN_961]
-Plünderer
+Dogs
 [JAPAN_962]
-Abfangjäger
+Bug I
 [JAPAN_963]
-Plünderer
+Bug II
 [JAPAN_964]
-Abfangjäger
+Bug III
 [JAPAN_965]
-Plünderer
+Mantis I
 [JAPAN_966]
-Plünderer
+Mantis II
+
+** M1M3
 [JAPAN_967]
-Plünderer
+Bull 1
 [JAPAN_968]
-Plünderer
+Bull 2
 [JAPAN_969]
 Joao Da Silva
 [JAPAN_970]
-Plünderer
+Python 1
 [JAPAN_971]
-Abfangjäger
+Python 2
 [JAPAN_972]
-Abfangjäger
+Python 3
 [JAPAN_973]
-Abfangjäger
+Python 4
 [JAPAN_974]
-Abfangjäger
+Python 5
 [JAPAN_975]
-Artemov, der Spion
+Pechenga
 [JAPAN_976]
-Abfangjäger
+Sputnik
 [JAPAN_977]
-Abfangjäger
+Troyka
 [JAPAN_978]
-Abfangjäger
+Ham
 [JAPAN_979]
-Abfangjäger
+Eggs
 [JAPAN_980]
-Abfangjäger
+Bread
+
+** M1M4
 [JAPAN_981]
-Jäger
+Breaker
 [JAPAN_982]
-Abfangjäger
+Grip 5
 [JAPAN_983]
-Plünderer
+Grip 6
 [JAPAN_984]
-Angreifer
+Blaze 2
 [JAPAN_985]
-Angreifer
+Blaze 3
+
+** M1M5
 [JAPAN_986]
-Abfangjäger
+Claw 1
 [JAPAN_987]
-Abfangjäger
+Claw 2
 [JAPAN_988]
-Jäger
+Claw 3
 [JAPAN_989]
-Jäger
+Claw 4
 [JAPAN_990]
-Jäger
+Claw 5
 [JAPAN_991]
-Angreifer
+Black
 [JAPAN_992]
-Angreifer
+White
 [JAPAN_993]
-Angreifer
+Bison
 [JAPAN_994]
-Plünderer
+Denim
 [JAPAN_995]
-Plünderer
+Leather
+
+** E2M1
 [JAPAN_996]
 Cobra-1
 [JAPAN_997]
@@ -116,6 +135,8 @@ Cobra-2
 Cobra-3
 [JAPAN_999]
 Cobra-4
+
+** E2M2
 [JAPAN_1000]
 TORTUGA
 [JAPAN_1001]
@@ -140,93 +161,120 @@ Cobra-5
 Cobra-6
 [JAPAN_1011]
 Cobra-7
+
+** E2M3
 [JAPAN_1012]
-Schänder
+Smasher I
 [JAPAN_1013]
-Wilder Jäger
+Smasher II
+
+** E2M4
 [JAPAN_1014]
-Plünderer
+CLAYMORE
+
+** E3M2
 [JAPAN_1015]
-Kessel
+Ashreyssh
 [JAPAN_1016]
-Brenner
+Feeghram 1
 [JAPAN_1017]
-Teslas Enkel
+Feeghram 2
+
+** E3M3
 [JAPAN_1018]
-Kessel
+Athena III
+
+** E3M5
 [JAPAN_1019]
-Tokio Hotel
+Tsunami
+** anim1
 [JAPAN_1020]
-Ingenieur Garin
+Sorosuub I
 [JAPAN_1021]
-Gnadenlos
+Sorosuub II
 [JAPAN_1022]
-Vergebung
+Sorosuub III
 [JAPAN_1023]
-Vergessen
+Sorosuub IV
+** battleship, intentionally duplicate
 [JAPAN_1024]
-Supernova
+Sorosuub IV
+
+** E4M1
 [JAPAN_1025]
-Dirty Harry
+Needle 1
 [JAPAN_1026]
-Jolly Roger
+Needle 2
 [JAPAN_1027]
-Bartholomäus
+Pulverizer
+
+** E4M2
 [JAPAN_1028]
-Minenleger
+Vrey'oul'gen
+
+** E4M3
 [JAPAN_1029]
-Seelenfresser
+Khey'stol
 [JAPAN_1030]
-Plumbum
+Fray'ghi'khal
 [JAPAN_1031]
-Argentum
+Fray'ghi'khaal
 [JAPAN_1032]
-Ferrum
+Shroyau I
 [JAPAN_1033]
-Cuprum
+Shriyau I
 [JAPAN_1034]
-Kohlenstoff
+Shriyau II
+
+** E4M4
 [JAPAN_1035]
-Aufsteiger
+Glyn'then'oln
 [JAPAN_1036]
-Argentum
+Glyn'then 1
 [JAPAN_1037]
-Ferrum
+Glyn'then 2
 [JAPAN_1038]
-Cuprum
+Glyn 1
 [JAPAN_1039]
-Plumbum
+Glyn 2
 [JAPAN_1040]
-John Rambo
+Dlyn'thyn'oln
 [JAPAN_1041]
-Plumbum
+Dlyn'thyn 1
 [JAPAN_1042]
-Argentum
+Dlyn'thyn 2
 [JAPAN_1043]
-Ferrum
+Dlyn 1
 [JAPAN_1044]
-Kohlenstoff
+Dlyn 2
 [JAPAN_1045]
-Plumbum
+Glou'De'thon 1
 [JAPAN_1046]
-Argentum
+Glou'De'thon 2
 [JAPAN_1047]
-Ferrum
+Glou'De'thon 3
 [JAPAN_1048]
-Cuprum
+Glou'De'thon 4
+
+** E5M3
 [JAPAN_1049]
-Supernova
+Theta
 [JAPAN_1050]
-Vergessen
+Eta
+
+** E5M4
 [JAPAN_1051]
-Lüstling
+Sna 1
 [JAPAN_1052]
-Stierlitz
+Sna 2
 [JAPAN_1053]
-Fox Mulder
+Sna 3
 [JAPAN_1054]
-Felix Edmundowitsch
+Crayn
+
+** E5M5
 [JAPAN_1055]
-Morgenrot
+Haegemonia
+** E5M5 traderhelp - .Nx fallback from Russian 1.07
 [JAPAN_1056]
 Lambada

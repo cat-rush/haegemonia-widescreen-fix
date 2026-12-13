@@ -5,6 +5,13 @@ Use this guide if you prefer to copy files yourself. If you already ran
 Install.bat, use Uninstall.bat first. A manual install does not create
 the backup index needed by Uninstall.bat.
 
+Earlier 1.1 manual installation: restore the original GAMETEXT_PATCH_*.txt
+in Game_Inf\GameText\<language> before installing. If you appended names
+by hand, remove only the [JAPAN_941] through [JAPAN_1056] entries you
+added and their values. Keep your other edits. Never stack two name fixes.
+If another mod has its own gametexts.inf or MISSING.txt, restore the stock
+files first or resolve the conflict before proceeding.
+
 1. Prepare and back up
 ----------------------
 Choose the language in Steam > Library > Haegemonia > Properties > General
@@ -18,9 +25,10 @@ Game.exe or original Bink library, do not bypass that check by copying files.
 Make a backup folder outside the game. Preserve the relative paths of:
 
   - Every existing file with the same path as a file inside Payload.
-    Files.sha256 lists the 28 relative paths after their checksums.
+    Files.sha256 lists the 30 relative paths after their checksums.
   - bink_orig.dll, if present, and the graphics files in step 2.
-  - The active language's GameText patch file in step 4, if present.
+  - In particular, keep the original Game_Inf\GameText\gametexts.inf
+    and any previous MISSING.txt together.
 
 Note which files did not exist before installing. You will remove only
 those additions when uninstalling. Keep the backup and extracted ZIP.
@@ -44,9 +52,9 @@ d3d8.dll refer to the same file.
 
 3. Copy the mod
 ---------------
-Open Payload and copy its CONTENTS beside Game.exe. Merge directories and
-replace matching files. Do not replace whole directories or copy Payload
-as a subfolder. The top-level items to copy are:
+From Payload, copy the following items beside Game.exe. Merge directories
+and replace matching files. Do not replace whole directories or copy
+Payload as a subfolder. Leave Game_Inf for step 4.
 
   binkw32.dll   d3d8.dll   hghook.ini   GFX\   Inf\   Shaders\
 
@@ -56,41 +64,31 @@ reapply personal settings from your backup if needed.
 
 4. Restore campaign ship and hero names
 ---------------------------------------
-Choose ONE file in Manual-Names and match it to your Steam language.
-The destination paths below start inside Game_Inf\GameText\.
+Copy these files from Payload\Game_Inf\GameText into the game's
+Game_Inf\GameText folder, in this order:
 
-  Source          Destination
-  English.txt     English\GAMETEXT_PATCH_E.txt
-  German.txt      German\GAMETEXT_PATCH_G.txt
-  French.txt      French\GAMETEXT_PATCH_F.txt
-  Italian.txt     Italian\GAMETEXT_PATCH_I.txt
-  Spanish.txt     Spanish\GAMETEXT_PATCH_S.txt
+  1. MISSING.txt    - shared names recovered by FraktalTMG, plus one fallback
+  2. gametexts.inf  - tells the game to load that file for every language
 
-The source files contain only the 116 name entries. Do NOT overwrite an
-existing patch table with a source file. Open the source as Windows-1252
-in a plain-text editor. Append its contents on a new line at the end of
-the destination. Keep the existing file encoding and line endings. If the
-destination does not exist in the active language folder, copy the source
-there and rename it to the destination filename.
-
-Each [JAPAN_941] style header and the name below it form one entry. Skip
-entries already defined in your language's patch, dialogue or GameText
-tables. If you have custom translations, automatic installation handles
-this merge and uses local character spellings where available.
+Keep both files directly in GameText, not in a language subfolder. No
+per-language edits are required. The game can fail to start if the new
+manifest is installed without MISSING.txt. If this happens, restore the
+original manifest or copy MISSING.txt to the correct location.
+Credit: https://github.com/FraktalTMG/haegemonia-string-table-fixes
 
 5. Check the result
 -------------------
 Launch the game. Look for "widescreen-fix 1.1-v90-stable by .Nx" on the
 main menu and choose a 16:9 resolution. To check names, start Earth 2
-before the first Martian wave. In English the fighters read "Interceptor".
+before the first Martian wave. The fighters should read "Whip" and "Jezebel".
 
 Manual uninstall
 ----------------
 1. Close the game. Keep copies of any recent edits you want to retain.
-2. Restore the original GameText patch file from step 1. If you created
-   a new one in step 4, remove it. If other mods changed the table later,
-   remove just the header/name pairs you added instead.
-3. For each file in Payload, restore its backup to the matching game path.
+2. Restore your backed-up Game_Inf\GameText\gametexts.inf FIRST. Only
+   then restore the previous MISSING.txt, or remove it if the original
+   manifest did not use it and it was added by this mod.
+3. For each remaining Payload file, restore its backup to the matching path.
    If it did not exist before installation, remove the mod's file. Never
    delete the entire GFX, Inf or Shaders folder.
 4. Restore the graphics files moved in step 2. On a clean install, check
@@ -103,4 +101,4 @@ Manual uninstall
    added files behind. Keep your saves and unrelated files intact.
 
 To switch languages, uninstall first, change language in Steam, wait for
-the download and reinstall using the new language's name file.
+the download and reinstall. The same two files serve all languages.
