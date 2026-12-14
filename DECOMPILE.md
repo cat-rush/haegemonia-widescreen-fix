@@ -57,6 +57,14 @@ At `W/H > 1.34`, `scale = H/600`, `g_shift = (W − 800 × scale)/2` **pixels**,
 | Setup | `0x7CE33C–0x7CEF09` player rows, `0x7C3968–0x7C4D7A` settings/AI. `0x71A9E0–0x71AAA9` draws both the thin setup border and map plates. |
 | RE time / status | `0x71092A` mission time, call `0x710B3F`, return `0x710B44`; `0x719F0A` HUD text. Job strings `0xC327E8` time, `0xC286E0` / `0xC28730` menu pause/speed, `0xC2D974` / `0xC2D9C4` squad pause. |
 
+### Squad and empire lines
+
+Steam v140: `info_fx_anchor` distinguishes Squad Info (`0x766E6A`) and Empire Information (`0x7096A2`) through the shared dispatcher return `0x6CDB15`. `qlog_quad` shifts direct and split lines before the HUD stripe rule. Only the Squad Info rectangle `(515,235,253,162)` is centered on the ship preview. The synthetic direct, split and HUD controls passed at 4:3 and 16:9 through 4K.
+
+### Planet cloud mask
+
+Steam v140: [cloud_pass](cloud8.inc) associates the additive cloud layer with the solid planet center and radius recorded in the same scene. [cloudPS](cloud.hlsl) fades by distance from the eye ray to that center. [cloud_begin](cloud9.c) applies the mask and depth tolerance only around the original cloud draw and `cloud_restore` restores the prior state. Unsupported devices retain the stock draw path.
+
 ## Text and fonts
 
 **Source (1.1):** `ver_suffix_glyphs` reuses the game's version font and draw arguments for a second `0x44728E` batch. The [glyph buffer](hghook.c#L1968-L2046) is sized from `g_menu_suffix` (four vertices per ASCII character), highlights `HG_BUILD_ID` and fits the X coordinates to the remaining screen width. `g_suffix_draw` prevents recursive processing. The log and menu use the same compile-time ID.

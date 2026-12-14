@@ -1,5 +1,5 @@
 Haegemonia: Legions of Iron | Widescreen Fix 1.1 by .Nx
-Build: 1.1-v103-stable | Windows | Steam v1.10 (32-bit game)
+Build: 1.1-v140-stable | Windows | Steam v1.10 (32-bit game)
 
 Play in 16:9 at 1920x1080, 2560x1440 or 3840x2160 with higher-resolution
 fonts, adjusted interface and mouse targeting, and up to seven skirmish AIs.
@@ -73,7 +73,7 @@ Automatic installation
    affects other mods using those filenames. It installs the release INI,
    fonts, menu, message assets, Star-Loop.dds and skirmish configuration.
 
-3. Launch the game. Look for "widescreen-fix 1.1-v103-stable by .Nx"
+3. Launch the game. Look for "widescreen-fix 1.1-v140-stable by .Nx"
    beside the game's version. Select your 16:9 resolution in Options.
 
 Settings

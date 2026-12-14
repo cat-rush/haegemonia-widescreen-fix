@@ -7,7 +7,7 @@ $payload = Join-Path $PSScriptRoot 'Payload'
 $backupName = 'Nx-Widescreen-1.1-Backup'
 $gameHash = '54E0F8F7571E04E4793A4496E437C1D1E51066D98B0366EBDA384C695843CD52'
 $binkHash = '892A51C4056EFCB22297A3B44A3491E3F5888F28B08ED1B17030F24ACFFEDB44'
-$manifestHash = 'cd266e125c86e28a8723e4fecf649f14140d77d4df32838646d515bf2f0ee659'
+$manifestHash = '3fcbbea7a62c89fbc7b5ba2addc887af694b239cf05359e86b4a819b0b267f46'
 $textList = 'Game_Inf\GameText\gametexts.inf'
 $sharedNames = 'Game_Inf\GameText\MISSING.txt'
 $stockListHash = 'e5f4a975d7e148f8de5cf16105b85d3123b3729e4d54904245deb8d270f3628b'
@@ -193,7 +193,7 @@ function Restore-Originals([bool]$saveChanges) {
 }
 
 function Run-Setup {
-    Write-Host "Haegemonia Widescreen Fix 1.1-v103-stable - $Action"
+    Write-Host "Haegemonia Widescreen Fix 1.1-v140-stable - $Action"
     if (!$GameDir) {
         $found = Find-Game
         if ($found) { Write-Host "Detected: $found" }
