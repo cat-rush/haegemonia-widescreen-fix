@@ -28,9 +28,6 @@ Download **[release-1.1.zip](https://github.com/cat-rush/haegemonia-widescreen-f
 ### Compatibility and languages
 
 The target is **Steam v1.10 for Windows**. Setup checks the executable and original Bink library. This build doesn't support the Russian 1.07 executable or *The Solon Heritage*.
-
-English, French, German, Italian and Spanish share the same campaign proper names. The game loads `MISSING.txt` through `Game_Inf/GameText/gametexts.inf`. Setup leaves language-specific files alone and stops on conflicting name patches. **Restore the previous manifest before removing the shared table** or the game can fail to start. Gameplay with this package has not been verified across all Steam languages.
-
 ## Settings
 
 Edit `[QoL]` in [hghook.ini](hghook.ini) beside `Game.exe` with the game closed. Restart to apply changes. Camera, AI and label settings work independently.
