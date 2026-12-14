@@ -10,7 +10,7 @@ Play the **Windows Steam edition of Haegemonia: Legions of Iron** in 16:9 at 192
 
 - **Interface:** higher-resolution fonts, corrected hover labels, aligned panel controls and more accurate planet and moon selection.
 - **Graphics:** d3d8to9 replaces dgVoodoo to fix semi-transparent ships. Flares now fade behind objects. A new star texture (Star-Loop.dds) and rendering fix address the background changing scale when messages open (required for d3d8to9 pipeline). Note that new texture changes game visual appearance making space backgrounds cleaner, so you need to restore old texture from the backup for full vanilla experience.
-- **Campaign:** [FraktalTMG](https://github.com/FraktalTMG/haegemonia-string-table-fixes) recovered 115 name entries from English 1.0.
+- **Campaign:** [FraktalTMG](https://github.com/FraktalTMG/haegemonia-string-table-fixes) recovered 115 name entries from English 1.0 that are missing in Steam game.
 - **Controls and skirmish:** adjustable camera response and sensitivity, optional overlapping map labels, and up to seven AI opponents on suitable maps.
 - **Sound:** fallback handling for DirectSound errors that could interrupt a session.
 
