@@ -78,7 +78,7 @@ Credit: https://github.com/FraktalTMG/haegemonia-string-table-fixes
 
 5. Check the result
 -------------------
-Launch the game. Look for "widescreen-fix 1.1-v90-stable by .Nx" on the
+Launch the game. Look for "widescreen-fix 1.1-v103-stable by .Nx" on the
 main menu and choose a 16:9 resolution. To check names, start Earth 2
 before the first Martian wave. The fighters should read "Whip" and "Jezebel".
 

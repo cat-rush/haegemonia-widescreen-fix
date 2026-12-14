@@ -7,7 +7,7 @@ $payload = Join-Path $PSScriptRoot 'Payload'
 $backupName = 'Nx-Widescreen-1.1-Backup'
 $gameHash = '54E0F8F7571E04E4793A4496E437C1D1E51066D98B0366EBDA384C695843CD52'
 $binkHash = '892A51C4056EFCB22297A3B44A3491E3F5888F28B08ED1B17030F24ACFFEDB44'
-$manifestHash = '756cc0c93e3f90dace69c574f7438f8a5d4416215bc1083208dbfc5fe692b709'
+$manifestHash = 'cd266e125c86e28a8723e4fecf649f14140d77d4df32838646d515bf2f0ee659'
 $textList = 'Game_Inf\GameText\gametexts.inf'
 $sharedNames = 'Game_Inf\GameText\MISSING.txt'
 $stockListHash = 'e5f4a975d7e148f8de5cf16105b85d3123b3729e4d54904245deb8d270f3628b'
@@ -133,6 +133,9 @@ function Restore-Originals([bool]$saveChanges) {
     if ($hashes[0] -eq 'SharedNames=1') {
         $hashes = $hashes[1..($hashes.Count-1)]
     } else {
+        # Pre-shared-table installers shipped v90. Only preserve real user edits.
+        $wanted['binkw32.dll'] = 'b98762d955480993aa833b63a7f66ca1551bdaa90cc3b63c319a78ca4d19de4d'
+        $wanted['hghook.ini'] = '2bc7d5227a3a8ce735ddd3cc66cba829487a931677591ce6e833105b050c1c07'
         $names = $names[0..33]
         if ($hashes[0] -match '^Language=(.+)$') {
             $table = Legacy-TextPath $Matches[1]
@@ -190,7 +193,7 @@ function Restore-Originals([bool]$saveChanges) {
 }
 
 function Run-Setup {
-    Write-Host "Haegemonia Widescreen Fix 1.1-v90-stable - $Action"
+    Write-Host "Haegemonia Widescreen Fix 1.1-v103-stable - $Action"
     if (!$GameDir) {
         $found = Find-Game
         if ($found) { Write-Host "Detected: $found" }

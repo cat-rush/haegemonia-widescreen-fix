@@ -144,7 +144,7 @@ At `W/H > 1.34`, `scale = H/600`, `g_shift = (W − 800 × scale)/2` **pixels**,
 
 ## Scenario and AI
 
-**Steam only:** start at `patch_ai_qol` and `[QoL] QoLFeaturesEnabled`. [Source inventory](hghook.c#L4971-L4984) · Event handler report · Scenario research
+**Steam only:** `patch_ai_qol` uses `[QoL] AIPlayersExtensionEnabled`. [load_config](hghook.c#L1424-L1436) reads camera and starmap settings independently from `[QoL]`, falling back per key to `[RotationSmooth]` and `[MapLabels]`. The old `QoLFeaturesEnabled` is an AI-only fallback, not a master switch.
 
 **Data model.** `0xC68604` → row list, vector base `+8`, count `+0x10`, stride `0x1FC`. RE static rows come from `0xC66E98` separately. A row has name `+8`, flag `+0x88`, empire slot `+0x8C`, team `+0x90`, race `+0x94`, AI ID `+0x98`, active `+0x9C`. The loop count `+0x1CC` differs from the screen selection count `+0xAB8`. Three legacy arrays begin `+0x1D4/+0x1E0/+0x1EC`. Screen `+0xAB0/+0xAB4` selects map configuration; `+0xABC` is click selection.
 

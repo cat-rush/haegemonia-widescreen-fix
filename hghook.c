@@ -1,5 +1,5 @@
 // hghook.c - Haegemonia widescreen fix. Menu and startup log share this ID.
-#define HG_BUILD_ID "1.1-v90-stable"
+#define HG_BUILD_ID "1.1-v103-stable"
 // v86: flare occlusion FIXED at the root (REA/Ghidra 12.2 diff of the
 //   Steam Game.exe vs the GOG 1.07 Hgm.exe). The game's own flare
 //   occlusion = a soft-buffer pixel test: fill FUN_004a2ee5 projects
@@ -214,8 +214,8 @@
 //   delta re-reads the camera's stored target), so scaling the target
 //   itself decays the rotation geometrically - the deltas must be
 //   scaled at the source. Zoom mode (battle+0x7647c != 0) is skipped.
-// Gated by hghook.ini [RotationSmooth] RotationSmoothEnabled=1 /
-// RotationBoost=4.0 / RotationSens=1.0 (0 = nothing patched).
+// [QoL] RotationSmoothEnabled=1 / RotationBoost=3.2 / RotationSens=0.025.
+// RotationSmoothEnabled=0 disables both camera patches.
 // v64: the portrait message window's BUTTONS (span 546..789, the
 // Messages.inf layout) now pick right-anchored: rawx >= 816.67 maps
 // x = rawx - 266.67 (the v58 +240px visual move), the old centered
@@ -252,7 +252,7 @@
 // All fixes from v59 unchanged.
 // v59: the AI-players-0-7 side project (AI_PLAYERS.md, milestone v3) is
 // merged in as the [QoL] section (gated by hghook.ini [QoL]
-// QoLFeaturesEnabled=1). All AI research diagnostics removed - only the
+// AIPlayersExtensionEnabled=1). All AI research diagnostics removed - only the
 // user-verified behavior patches + minimal install log lines remain.
 // Previous (v58): portrait message window right-anchored. v57: MP screen +
 // option popups + EditField caret + map-label border guard.
@@ -1339,10 +1339,10 @@ static float g_cfg_row4k = 1.8f;
 static float g_cfg_cursor_scale = 0.5f;
 static float g_cfg_icon_scale = 0.66f;
 static int g_cfg_overlap_labels = 1;   /* 1 = allow starmap labels to overlap */
-static int g_qol_enabled = 0;          /* [QoL] QoLFeaturesEnabled - AI players 0-7 extension */
-static int g_rotation_enabled = 1;     /* [RotationSmooth] RotationSmoothEnabled */
-__attribute__((used)) static float g_rotation_boost = 3.2f;  /* [RotationSmooth] RotationBoost */
-__attribute__((used)) static float g_rotation_sens = 0.025f; /* [RotationSmooth] RotationSens */
+static int g_ai_extension_enabled = 0; /* [QoL] AIPlayersExtensionEnabled */
+static int g_rotation_enabled = 1;     /* [QoL] RotationSmoothEnabled */
+__attribute__((used)) static float g_rotation_boost = 3.2f;
+__attribute__((used)) static float g_rotation_sens = 0.025f;
 
 static float cfg_float(const char* sec, const char* key, float def) {
     char buf[64];
@@ -1390,27 +1390,17 @@ static void load_config(void) {
                 "; map icons + slider scale about their center\n"
                 "IconScale=0.66\n"
                 "\n"
-                "[MapLabels]\n"
-                "; 0 = avoid overlap, 1 = allow overlapping starmap labels\n"
-                "OverlappingLabels=1\n"
-                "\n"
                 "[QoL]\n"
-                "; 1 = allow up to 7 AI players on the skirmish/setup screen\n"
-                "; (pairs with the modded Inf\\Prism\\Start.inf). 0 = vanilla AI\n"
-                "; behavior - pair with the ORIGINAL Start.inf for a fully\n"
-                "; vanilla setup.\n"
-                "QoLFeaturesEnabled=1\n"
-                "\n"
-                "[RotationSmooth]\n"
-                "; 1 = crisp mouse-driven 3D camera rotation (the vanilla\n"
-                "; animator eases the angles = floaty/gliding feel)\n"
+                "; Camera: 0 = original rotation, 1 = use boost and sensitivity below.\n"
                 "RotationSmoothEnabled=1\n"
-                "; animator approach speed multiplier. 1.0 = vanilla feel,\n"
-                "; higher = crisp. Try 3..8 if still too smooth.\n"
+                "; Higher = faster response (0.1 to 50).\n"
                 "RotationBoost=3.2\n"
-                "; mouse sensitivity for the rotation. 1.0 = vanilla,\n"
-                "; lower = more mouse movement per degree (e.g. 0.4).\n"
+                "; Lower = more mouse movement per degree (0.025 to 4).\n"
                 "RotationSens=0.025\n"
+                "; Skirmish: 1 = up to 7 AI opponents. For vanilla, use 0 and the original Inf\\Prism\\Start.inf.\n"
+                "AIPlayersExtensionEnabled=1\n"
+                "; Starmap: 0 = avoid overlapping labels, 1 = allow overlap.\n"
+                "OverlappingLabels=1\n"
                 "\n"
                 "[SoundFix]\n"
                 "; 1 = a DirectSound error NEVER shows the fatal \"Sound\n"
@@ -1431,23 +1421,27 @@ static void load_config(void) {
     g_cfg_row4k = cfg_float("UI", "Row4K", 1.8f);
     g_cfg_cursor_scale = cfg_float("Cursor", "CursorScale", 0.5f);
     g_cfg_icon_scale = cfg_float("Icons", "IconScale", 0.66f);
-    g_cfg_overlap_labels = (int)GetPrivateProfileIntA("MapLabels", "OverlappingLabels", 1, g_cfg_path);
-    g_qol_enabled = (int)GetPrivateProfileIntA("QoL", "QoLFeaturesEnabled", 1, g_cfg_path);
-    g_rotation_enabled = (int)GetPrivateProfileIntA("RotationSmooth", "RotationSmoothEnabled", 1, g_cfg_path);
-    g_rotation_boost = cfg_float("RotationSmooth", "RotationBoost", 3.2f);
+    /* Each QoL key wins independently. The old QoLFeaturesEnabled only gated AI. */
+    g_ai_extension_enabled = GetPrivateProfileIntA("QoL", "AIPlayersExtensionEnabled",
+        GetPrivateProfileIntA("QoL", "QoLFeaturesEnabled", 1, g_cfg_path), g_cfg_path);
+    g_cfg_overlap_labels = GetPrivateProfileIntA("QoL", "OverlappingLabels",
+        GetPrivateProfileIntA("MapLabels", "OverlappingLabels", 1, g_cfg_path), g_cfg_path);
+    g_rotation_enabled = GetPrivateProfileIntA("QoL", "RotationSmoothEnabled",
+        GetPrivateProfileIntA("RotationSmooth", "RotationSmoothEnabled", 1, g_cfg_path), g_cfg_path);
+    g_rotation_boost = cfg_float("QoL", "RotationBoost", cfg_float("RotationSmooth", "RotationBoost", 3.2f));
     if (g_rotation_boost < 0.1f) g_rotation_boost = 0.1f;
     if (g_rotation_boost > 50.0f) g_rotation_boost = 50.0f;
-    g_rotation_sens = cfg_float("RotationSmooth", "RotationSens", 0.025f);
+    g_rotation_sens = cfg_float("QoL", "RotationSens", cfg_float("RotationSmooth", "RotationSens", 0.025f));
     if (g_rotation_sens < 0.025f) g_rotation_sens = 0.025f;
     if (g_rotation_sens > 4.0f) g_rotation_sens = 4.0f;
     g_cfg_soundfix = (int)GetPrivateProfileIntA("SoundFix", "SoundErrorFallbackEnabled", 1, g_cfg_path);
     {
         char buf[MAX_PATH + 256];
         _snprintf(buf, sizeof(buf),
-            "== CONFIG %s: Line=%.2f Letter=%.2f Word=%.2f Shift=%.3f+%.0f Row=%.2f/%.2f Cursor=%.2f Icon=%.2f Overlap=%d QoL=%d Rotation=%d/x%.1f/s%.3f SoundFix=%d ==\n",
+            "== CONFIG %s: Line=%.2f Letter=%.2f Word=%.2f Shift=%.3f+%.0f Row=%.2f/%.2f Cursor=%.2f Icon=%.2f Overlap=%d AIExtension=%d Rotation=%d/x%.1f/s%.3f SoundFix=%d ==\n",
             g_cfg_path, g_cfg_line_factor, g_cfg_letter_spacing, g_cfg_word_spacing,
             g_cfg_shift_factor, g_cfg_shift_slack, g_cfg_row_factor, g_cfg_row4k,
-            g_cfg_cursor_scale, g_cfg_icon_scale, g_cfg_overlap_labels, g_qol_enabled,
+            g_cfg_cursor_scale, g_cfg_icon_scale, g_cfg_overlap_labels, g_ai_extension_enabled,
             g_rotation_enabled, g_rotation_boost, g_rotation_sens, g_cfg_soundfix);
         log_line(buf);
     }
@@ -4137,7 +4131,7 @@ static void patch_pick_sites(void* exe) {
 
 /* ================= QoL: AI players 0-7 (skirmish/setup extension) =================
    v59 merge: enables picking 0-7 AI players in the scenario/skirmish setup
-   (the vanilla hardcodes 0-3). Gated by hghook.ini [QoL] QoLFeaturesEnabled
+   (the vanilla hardcodes 0-3). Gated by hghook.ini [QoL] AIPlayersExtensionEnabled
    (1 = on, default; 0 = vanilla behavior - pair with the original Start.inf).
    Pairs with the modded Inf\Prism\Start.inf ([AiPlayersPopup] rows 0-7).
    Behavior-only: the research/diagnostics live in hghook_ai.c and the
@@ -4968,9 +4962,9 @@ static void patch_campaign_aiarm(void* exe) {
     }
 }
 
-/* ---- the whole AI extension, gated by [QoL] QoLFeaturesEnabled ---- */
+/* ---- the whole AI extension, gated by [QoL] AIPlayersExtensionEnabled ---- */
 static void patch_ai_qol(void* exe) {
-    if (!g_qol_enabled) return;
+    if (!g_ai_extension_enabled) return;
     patch_force_render(exe);
     patch_addrow_bound(exe);
     patch_ai_clamps(exe);
