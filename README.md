@@ -2,7 +2,7 @@
 
 Play the **Windows Steam edition of Haegemonia: Legions of Iron** in 16:9 at 1920×1080, 2560×1440 or 3840×2160. The fix widens the view while keeping the interface, text and mouse targets in proportion.
 
-**Source: 1.1-v90-stable** · [release-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/v1.1) · [Installation](assets/release-1.1/README.txt) · [Manual setup and removal](assets/release-1.1/MANUAL.txt) · [tools-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/tools-1.1)
+**Source: 1.1-v103-stable** · [release-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/v1.1) · [Installation](assets/release-1.1/README.txt) · [Manual setup and removal](assets/release-1.1/MANUAL.txt) · [tools-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/tools-1.1)
 
 ![Haegemonia running with the widescreen fix](screenshots/Game_20F88KtIcN.jpg)
 
@@ -21,7 +21,7 @@ Play the **Windows Steam edition of Haegemonia: Legions of Iron** in 16:9 at 192
 Download **[release-1.1.zip](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/download/v1.1/release-1.1.zip)**. GitHub's automatic source archives lack the packaged DLLs and game assets.
 
 1. Extract the mod ZIP into its own folder. Run `Install.bat` and confirm the game directory. Setup saves the files it replaces, including local dgVoodoo components, in `Nx-Widescreen-1.1-Backup` beside `Game.exe`.
-2. Launch the game and select your resolution. The main menu shows `widescreen-fix 1.1-v90-stable by .Nx` next to the game's version.
+2. Launch the game and select your resolution. The main menu shows `widescreen-fix 1.1-v103-stable by .Nx` next to the game's version.
 
 **To remove the mod**, close the game and run `Uninstall.bat` from the extracted package. Keep the backup folder until removal. Uninstall before changing languages or reinstalling. If you prefer to copy files yourself, use the [manual guide](assets/release-1.1/MANUAL.txt) for both installation and removal.
 
@@ -33,14 +33,17 @@ English, French, German, Italian and Spanish share the same campaign proper name
 
 ## Settings
 
-Edit [hghook.ini](hghook.ini) beside `Game.exe` with the game closed. Restart to apply changes.
+Edit `[QoL]` in [hghook.ini](hghook.ini) beside `Game.exe` with the game closed. Restart to apply changes. Camera, AI and label settings work independently.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
+| `RotationSmoothEnabled` | `1` | Set to `0` for original rotation. Boost and sensitivity apply when enabled. |
 | `RotationBoost` | `3.2` | Higher values make the camera settle faster. |
 | `RotationSens` | `0.025` | Lower values require more mouse movement to rotate. |
+| `AIPlayersExtensionEnabled` | `1` | Allows up to seven AI opponents. For the original setup, set `0` and restore the original `Inf\Prism\Start.inf`. |
 | `OverlappingLabels` | `1` | Set to `0` to have map labels avoid each other. |
-| `QoLFeaturesEnabled` | `1` | Enables the expanded skirmish setup. For the original setup, set `0` and restore the original `Inf\Prism\Start.inf`. |
+
+Upgrading? Save your custom INI first. The DLL still reads `[RotationSmooth]`, `[MapLabels]` and the old AI-only `QoLFeaturesEnabled` when the corresponding new key is absent. New `[QoL]` values take priority.
 
 Flare restoration and the build label are built into the DLL.
 

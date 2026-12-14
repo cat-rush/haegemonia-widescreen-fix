@@ -1,5 +1,5 @@
 Haegemonia: Legions of Iron | Widescreen Fix 1.1 by .Nx
-Build: 1.1-v90-stable | Windows | Steam v1.10 (32-bit game)
+Build: 1.1-v103-stable | Windows | Steam v1.10 (32-bit game)
 
 Play in 16:9 at 1920x1080, 2560x1440 or 3840x2160 with higher-resolution
 fonts, adjusted interface and mouse targeting, and up to seven skirmish AIs.
@@ -19,7 +19,8 @@ What's new since 1.0.1
   1.0 by FraktalTMG. The Episode 5 merchant (JAPAN_1056) uses "Lambada"
   from the Russian edition until its original name is confirmed.
 - New 1024x1024 Star-Loop.dds and corrected background star rendering
-  when portraits and message panels appear.
+  when portraits and message panels appear. For the original background
+  appearance, restore GFX\Textures\Star-Loop.dds from the backup.
 - Corrects hover labels and top-panel click areas. Planet selection and
   moon icons stay aligned, including before the first hover.
 - Planet production numbers stay in place when messages arrive. Tooltips
@@ -40,7 +41,8 @@ not all been tested in gameplay. Setup checks Game.exe and Bink.
 Upgrading from the earlier 1.1 ZIP? Close the game and run Uninstall.bat
 first. This package can also restore earlier installer backups. If you
 installed manually, undo that installation first (see MANUAL.txt). Extract
-the new ZIP into a fresh directory. The menu build ID stays the same.
+the new ZIP into a fresh directory. Save your custom INI before upgrading;
+setup installs the release defaults.
 
 Choose ONE installation method. For installation and removal without
 PowerShell, follow MANUAL.txt. The five editors and utilities are available
@@ -71,7 +73,7 @@ Automatic installation
    affects other mods using those filenames. It installs the release INI,
    fonts, menu, message assets, Star-Loop.dds and skirmish configuration.
 
-3. Launch the game. Look for "widescreen-fix 1.1-v90-stable by .Nx"
+3. Launch the game. Look for "widescreen-fix 1.1-v103-stable by .Nx"
    beside the game's version. Select your 16:9 resolution in Options.
 
 Settings
@@ -81,11 +83,19 @@ in Steam, wait for the download, then install again. Steam may replace
 mod files.
 
 Edit hghook.ini next to Game.exe while the game is closed. Restart to apply.
-Keep the supplied settings for the release defaults. RotationBoost=3.2 and
-RotationSens=0.025 control camera response. OverlappingLabels=0 makes map
-labels avoid one another. Flare restoration and the build label are built in.
-For vanilla skirmish setup, set QoLFeaturesEnabled=0 AND restore your
-original Inf\Prism\Start.inf. The included Start.inf enables choices 0-7.
+Camera, skirmish and starmap settings are independent under [QoL]:
+
+  RotationSmoothEnabled=1     Set to 0 for original camera rotation.
+  RotationBoost=3.2           Higher values settle faster (0.1 to 50).
+  RotationSens=0.025          Lower values need more movement (0.025 to 4).
+  AIPlayersExtensionEnabled=1 Allow up to seven skirmish AI opponents.
+  OverlappingLabels=1         Set to 0 to keep starmap labels apart.
+
+For vanilla skirmish setup, set AIPlayersExtensionEnabled=0 and restore
+the original Inf\Prism\Start.inf. The camera and label controls still work.
+Old [RotationSmooth] and [MapLabels] values and the old AI-only switch
+QoLFeaturesEnabled are read when the corresponding new key is absent.
+Flare restoration and the build label are built into the DLL.
 
 Automatic uninstall (Install.bat users only)
 --------------------------------------------
