@@ -5,15 +5,18 @@ If you used Install.bat, use Uninstall.bat to remove that copy first.
 Manual installation
 -------------------
 1. Close the game and extract the ZIP outside the game folder. In Steam,
-   choose Manage > Browse local files. Back up the folder containing Game.exe.
+   choose Manage > Browse local files. Create an empty backup folder
+   outside the game folder.
 
 2. Rename the game's original binkw32.dll to bink_orig.dll. If you already
    have the original bink_orig.dll, keep it and skip this step.
 
-3. Move these files out of the game folder if present:
+3. Move these files from the game folder to your backup if present:
    D3D8.dll, D3D9.dll, D3DImm.dll, DDraw.dll, dgVoodoo.conf, dgVoodooCpl.exe
 
-4. Copy everything inside Payload EXCEPT Game_Inf into the game folder.
+4. Back up only the files that Payload will overwrite, including
+   Game_Inf\GameText\gametexts.inf. Keep their folder paths.
+   Copy everything inside Payload EXCEPT Game_Inf into the game folder.
    Merge folders and replace matching files.
 
 5. Restore missing campaign ship and hero names (all languages):
@@ -30,9 +33,10 @@ Manual removal
 1. Close the game. Restore Game_Inf\GameText\gametexts.inf from your backup
    BEFORE removing MISSING.txt. Otherwise the game can crash at startup.
    If MISSING.txt existed before installation, restore that copy instead.
-2. Restore the other files you replaced or moved, including the original
-   binkw32.dll and dgVoodoo files. Remove only files added by the mod.
-   Keep your saves and any later edits.
+2. Remove the mod's binkw32.dll. If you renamed the original in step 2,
+   rename bink_orig.dll back to binkw32.dll.
+3. Restore the other files from your backup, including the dgVoodoo files.
+   Remove only files added by the mod. Keep your saves and later edits.
 
 Campaign name restoration by FraktalTMG:
 https://github.com/FraktalTMG/haegemonia-string-table-fixes
