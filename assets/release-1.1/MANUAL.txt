@@ -1,104 +1,38 @@
-Haegemonia: Legions of Iron | Widescreen Fix 1.1 by .Nx
-Manual installation and removal | Steam v1.10, Windows
+Haegemonia: Legions of Iron | Widescreen Fix 1.1 | Steam, Windows
 
-Use this guide if you prefer to copy files yourself. If you already ran
-Install.bat, use Uninstall.bat first. A manual install does not create
-the backup index needed by Uninstall.bat.
+If you used Install.bat, use Uninstall.bat to remove that copy first.
 
-Earlier 1.1 manual installation: restore the original GAMETEXT_PATCH_*.txt
-in Game_Inf\GameText\<language> before installing. If you appended names
-by hand, remove only the [JAPAN_941] through [JAPAN_1056] entries you
-added and their values. Keep your other edits. Never stack two name fixes.
-If another mod has its own gametexts.inf or MISSING.txt, restore the stock
-files first or resolve the conflict before proceeding.
-
-1. Prepare and back up
-----------------------
-Choose the language in Steam > Library > Haegemonia > Properties > General
-> Language. Let the download finish and close the game. Extract this ZIP
-outside the game folder. In Steam, use Manage > Browse local files to find
-the folder containing Game.exe. All destinations below are relative to it.
-
-Check compatibility in README.txt first. If setup reported an unsupported
-Game.exe or original Bink library, do not bypass that check by copying files.
-
-Make a backup folder outside the game. Preserve the relative paths of:
-
-  - Every existing file with the same path as a file inside Payload.
-    Files.sha256 lists the 30 relative paths after their checksums.
-  - bink_orig.dll, if present, and the graphics files in step 2.
-  - In particular, keep the original Game_Inf\GameText\gametexts.inf
-    and any previous MISSING.txt together.
-
-Note which files did not exist before installing. You will remove only
-those additions when uninstalling. Keep the backup and extracted ZIP.
-
-2. Prepare Bink and remove conflicting wrappers
-----------------------------------------------
-On a clean copy, rename the game's original binkw32.dll to bink_orig.dll.
-On an upgrade, keep the existing original bink_orig.dll. Never rename a
-previous mod DLL over it. If you have lost the original, restore it from
-your backup or Steam before continuing.
-
-Move these files out of the GAME folder if present, keeping them in your
-backup. Leave Windows system directories alone.
-
-  D3D8.dll     D3D9.dll     D3DImm.dll     DDraw.dll
-  dgVoodoo.conf             dgVoodooCpl.exe
-
-The new d3d8.dll uses Direct3D 9. Leaving dgVoodoo's D3D9.dll beside
-Game.exe can keep the old wrapper active. On Windows, D3D8.dll and
-d3d8.dll refer to the same file.
-
-3. Copy the mod
----------------
-From Payload, copy the following items beside Game.exe. Merge directories
-and replace matching files. Do not replace whole directories or copy
-Payload as a subfolder. Leave Game_Inf for step 4.
-
-  binkw32.dll   d3d8.dll   hghook.ini   GFX\   Inf\   Shaders\
-
-Check for bink_orig.dll and binkw32.dll next to Game.exe, and for
-GFX\Textures\Star-Loop.dds. The release settings replace an existing INI;
-reapply personal settings from your backup if needed.
-
-4. Restore campaign ship and hero names
----------------------------------------
-Copy these files from Payload\Game_Inf\GameText into the game's
-Game_Inf\GameText folder, in this order:
-
-  1. MISSING.txt    - shared names recovered by FraktalTMG, plus one fallback
-  2. gametexts.inf  - tells the game to load that file for every language
-
-Keep both files directly in GameText, not in a language subfolder. No
-per-language edits are required. The game can fail to start if the new
-manifest is installed without MISSING.txt. If this happens, restore the
-original manifest or copy MISSING.txt to the correct location.
-Credit: https://github.com/FraktalTMG/haegemonia-string-table-fixes
-
-5. Check the result
+Manual installation
 -------------------
-Launch the game. Look for "widescreen-fix 1.1-v140-stable by .Nx" on the
-main menu and choose a 16:9 resolution. To check names, start Earth 2
-before the first Martian wave. The fighters should read "Whip" and "Jezebel".
+1. Close the game and extract the ZIP outside the game folder. In Steam,
+   choose Manage > Browse local files. Back up the folder containing Game.exe.
 
-Manual uninstall
-----------------
-1. Close the game. Keep copies of any recent edits you want to retain.
-2. Restore your backed-up Game_Inf\GameText\gametexts.inf FIRST. Only
-   then restore the previous MISSING.txt, or remove it if the original
-   manifest did not use it and it was added by this mod.
-3. For each remaining Payload file, restore its backup to the matching path.
-   If it did not exist before installation, remove the mod's file. Never
-   delete the entire GFX, Inf or Shaders folder.
-4. Restore the graphics files moved in step 2. On a clean install, check
-   that the original binkw32.dll is back before removing the extra
-   bink_orig.dll. If the original was only renamed, remove the mod's
-   binkw32.dll and rename bink_orig.dll back to binkw32.dll instead.
-   On an upgrade, restore both Bink files to their pre-install state.
-5. If backups are missing, Steam > Properties > Installed Files > Verify
-   integrity can restore stock files but may reset other mods and leave
-   added files behind. Keep your saves and unrelated files intact.
+2. Rename the game's original binkw32.dll to bink_orig.dll. If you already
+   have the original bink_orig.dll, keep it and skip this step.
 
-To switch languages, uninstall first, change language in Steam, wait for
-the download and reinstall. The same two files serve all languages.
+3. Move these files out of the game folder if present:
+   D3D8.dll, D3D9.dll, D3DImm.dll, DDraw.dll, dgVoodoo.conf, dgVoodooCpl.exe
+
+4. Copy everything inside Payload EXCEPT Game_Inf into the game folder.
+   Merge folders and replace matching files.
+
+5. Restore missing campaign ship and hero names (all languages):
+   If you edited GAMETEXT_PATCH_*.txt for an older name fix, restore your
+   original file first. Then copy from Payload\Game_Inf\GameText into
+   the game's Game_Inf\GameText folder, in this order:
+     1. MISSING.txt
+     2. gametexts.inf
+
+6. Launch the game and select a 16:9 resolution.
+
+Manual removal
+--------------
+1. Close the game. Restore Game_Inf\GameText\gametexts.inf from your backup
+   BEFORE removing MISSING.txt. Otherwise the game can crash at startup.
+   If MISSING.txt existed before installation, restore that copy instead.
+2. Restore the other files you replaced or moved, including the original
+   binkw32.dll and dgVoodoo files. Remove only files added by the mod.
+   Keep your saves and any later edits.
+
+Campaign name restoration by FraktalTMG:
+https://github.com/FraktalTMG/haegemonia-string-table-fixes
