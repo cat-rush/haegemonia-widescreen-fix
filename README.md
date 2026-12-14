@@ -43,10 +43,6 @@ Edit `[QoL]` in [hghook.ini](hghook.ini) beside `Game.exe` with the game closed.
 | `AIPlayersExtensionEnabled` | `1` | Allows up to seven AI opponents. For the original setup, set `0` and restore the original `Inf\Prism\Start.inf`. |
 | `OverlappingLabels` | `1` | Set to `0` to have map labels avoid each other. |
 
-Upgrading? Save your custom INI first. The DLL still reads `[RotationSmooth]`, `[MapLabels]` and the old AI-only `QoLFeaturesEnabled` when the corresponding new key is absent. New `[QoL]` values take priority.
-
-Flare restoration and the build label are built into the DLL.
-
 ## Tools
 
 The [tools-1.1 package](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/tools-1.1) is independent of the widescreen fix. Keep the map editor and INF converter in the same folder. Back up your game data before saving changes.
