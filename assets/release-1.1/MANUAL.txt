@@ -15,18 +15,16 @@ Manual installation
    D3D8.dll, D3D9.dll, D3DImm.dll, DDraw.dll, dgVoodoo.conf, dgVoodooCpl.exe
 
 4. Back up only the files that Payload will overwrite, including
-   Game_Inf\GameText\gametexts.inf. Keep their folder paths.
-   Copy everything inside Payload EXCEPT Game_Inf into the game folder.
-   Merge folders and replace matching files.
+   Inf\Prism\Start.inf and Game_Inf\GameText\gametexts.inf.
+   If you edited GAMETEXT_PATCH_*.txt for an older name fix, restore
+   the original language file before continuing.
 
-5. Restore missing campaign ship and hero names (all languages):
-   If you edited GAMETEXT_PATCH_*.txt for an older name fix, restore your
-   original file first. Then copy from Payload\Game_Inf\GameText into
-   the game's Game_Inf\GameText folder, in this order:
-     1. MISSING.txt
-     2. gametexts.inf
+5. Copy everything inside Payload into the game folder beside Game.exe.
+   Merge folders and replace matching files. Wait for the copy to finish.
 
-6. Launch the game and select a 16:9 resolution.
+6. For campaign ship and hero names, check that Game_Inf\GameText contains
+   both MISSING.txt and gametexts.inf. Then launch the game and select
+   a 16:9 resolution.
 
 Manual removal
 --------------
