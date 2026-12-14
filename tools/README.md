@@ -6,7 +6,6 @@ Run `.\tools\build.bat` from the workspace root with w64devkit installed in `C:\
 | --- | --- | --- |
 | [Script editor](script/README.md) | `.\tools\script\build.bat` | `scpeditor.exe` |
 | [Map editor](map/README.md) | `.\tools\map\build.bat` | `mapeditor.exe` |
-| [Invention editor](invention/README.md) | `.\tools\invention\build.bat` | `InventionEditor.exe` |
 | [Font editor](font/README.md) | `.\tools\font\build.bat` | `chrtool.exe` |
 | [INF converter](inf/README.md) | `.\tools\inf\build.bat` | `inftool.exe` |
 

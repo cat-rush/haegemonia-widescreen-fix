@@ -48,7 +48,6 @@ The [tools-1.1 package](https://github.com/cat-rush/haegemonia-widescreen-fix/re
 | --- | --- |
 | [Script editor](tools/script/) | Edit mission trees, events and packed `.scp` scripts. |
 | [Map editor](tools/map/) | Create, edit and validate `level.inf` maps. |
-| [Invention editor](tools/invention/) | Edit inventions, the tech tree and associated text. |
 | [Font editor](tools/font/) | Edit `.chr` glyphs and build font atlases. |
 | [INF converter](tools/inf/) | Inspect and convert binary and text INF data. |
 
@@ -59,7 +58,7 @@ Install [w64devkit](https://github.com/skeeto/w64devkit) with 32-bit GCC support
 ```powershell
 .\build.bat check    # Compile and link the hook without keeping a DLL
 .\build.bat          # Build binkw32.dll in the project root
-.\tools\build.bat    # Build all five applications into tools\bin
+.\tools\build.bat    # Build all four applications into tools\bin
 ```
 
 [hghook.c](hghook.c) implements the fix. The 32-bit proxy uses `proxy.def`, `stubs.inc` and `resolve.inc` to forward video calls to the game's original Bink library. The build uses D3DCompiler 47 to embed the planet cloud mask from `cloud.hlsl`. Builds are local. For a full installation, use the matching release package; the installer source expects its packaged `Payload` directory.
