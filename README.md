@@ -25,7 +25,7 @@ Download **[release-1.1.zip](https://github.com/cat-rush/haegemonia-widescreen-f
 
 **To remove the mod**, close the game and run `Uninstall.bat` from the extracted package. Keep the backup folder until removal. Uninstall before changing languages or reinstalling. If you prefer to copy files yourself, use the [manual guide](assets/release-1.1/MANUAL.txt) for both installation and removal.
 
-### Compatibility and languages
+### Compatibility
 
 The target is **Steam v1.10 for Windows**. Setup checks the executable and original Bink library. This build doesn't support the Russian 1.07 executable or *The Solon Heritage*.
 ## Settings
