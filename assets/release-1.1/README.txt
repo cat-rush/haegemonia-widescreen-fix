@@ -45,7 +45,7 @@ the new ZIP into a fresh directory. Save your custom INI before upgrading;
 setup installs the release defaults.
 
 Choose ONE installation method. For installation and removal without
-PowerShell, follow MANUAL.txt. The five editors and utilities are available
+PowerShell, follow MANUAL.txt. The editors and utilities are available
 separately in tools-1.1.zip.
 
 Automatic installation
