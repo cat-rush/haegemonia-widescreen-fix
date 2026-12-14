@@ -1,5 +1,5 @@
 // hghook.c - Haegemonia widescreen fix. Menu and startup log share this ID.
-#define HG_BUILD_ID "1.1-v103-stable"
+#define HG_BUILD_ID "1.1-v140-stable"
 // v86: flare occlusion FIXED at the root (REA/Ghidra 12.2 diff of the
 //   Steam Game.exe vs the GOG 1.07 Hgm.exe). The game's own flare
 //   occlusion = a soft-buffer pixel test: fill FUN_004a2ee5 projects
@@ -501,11 +501,15 @@ static void star_multiply(D3DMATRIX* out, const D3DMATRIX* a, const D3DMATRIX* b
     }
 }
 
+#include "cloud8.inc"
+
 static HRESULT WINAPI star_draw(IDirect3DDevice8* dev, D3DPRIMITIVETYPE type,
         UINT min, UINT vertices, UINT start, UINT triangles) {
     DWORD fvf, op;
     D3DMATRIX world, view, proj, wv, wvp, constants, saved;
     HRESULT hr;
+    if (dev == g_d3d8dev && type == D3DPT_TRIANGLELIST && !cloud_disabled &&
+        cloud_pass(dev, min, vertices, start, triangles, &hr)) return hr;
     if (dev != g_d3d8dev || !g_star_vs || type != D3DPT_TRIANGLELIST ||
         !star_subset(min, vertices, start, triangles) ||
         FAILED(IDirect3DDevice8_GetVertexShader(dev, &fvf)) || fvf != 0x212 ||
@@ -600,6 +604,9 @@ static HRESULT WINAPI my_CreateDevice(void* d3d8, UINT adapter, int devType,
     HRESULT hr = g_real_CreateDevice(d3d8, adapter, devType, focus, behavior, params, outdev);
     if (SUCCEEDED(hr) && outdev && *outdev) {
         g_d3d8dev = *outdev;
+        body_count = 0;
+        cloud_disabled = 0;
+        cloud_reset();
         void** vtbl = *(void***)*outdev;
         DWORD oldp;
         if (!g_real_SetTransform) {
@@ -2124,6 +2131,7 @@ __attribute__((used)) static int g_msgscenes_n = 0;
 __attribute__((used)) static DWORD g_first_active_scene = 0;
 
 __attribute__((used, noinline)) static void scene_fix(DWORD sceneW) {
+    body_count = 0;
     if (!g_exe) return;
     DWORD o = msg_window_obj();
     int active = 0;
@@ -2224,8 +2232,37 @@ __attribute__((used, noinline)) static void patch_scene_hook(void* exe) {
     log_line("== message-window scene hook installed (0x47523A) ==\n");
 }
 
+/* Steam SquadInfo, EmpireInfo and the bottom-right HUD share the panel FX
+   renderer. Identify the screen above the direct and split-line helpers. */
+enum { FX_INFO_PANEL=1, FX_SQUAD_SHIP };
+static int info_fx_anchor(DWORD frame) {
+    for (int i=0;i<5;i++) {
+        if (frame<0x10000 || frame>0x7ffe0000 || IsBadReadPtr((void*)frame,8)) return 0;
+        DWORD ret=*(DWORD*)(frame+4), next=*(DWORD*)frame;
+        if (ret==0x6CDB15) {
+            if (next<=frame || next>0x7ffe0000 || IsBadReadPtr((void*)next,8)) return 0;
+            DWORD screen=*(DWORD*)(next+4);
+            if (screen==0x7096A2) return FX_INFO_PANEL;
+            if (screen!=0x766E6A) return 0;
+            /* 6C4BB3 saves the FX object at [EBP-2334h]. Match the whole
+               authored right rectangle, never an animated endpoint. */
+            if (!IsBadReadPtr((void*)(frame-0x2334),4)) {
+                DWORD obj=*(DWORD*)(frame-0x2334);
+                if (obj>=0x10000 && !IsBadReadPtr((void*)obj,0x18)) {
+                    const int *r=(const int*)(obj+8);
+                    if (r[0]==515 && r[1]==235 && r[2]==253 && r[3]==162) return FX_SQUAD_SHIP;
+                }
+            }
+            return FX_INFO_PANEL;
+        }
+        if (next<=frame || ret<0x6C4919 || ret>0x6CC5B4) return 0;
+        frame=next;
+    }
+    return 0;
+}
+
 /* 471f6 = quad draw: centering shifts for the loading bar, quit strips,
-   research containers and the BR FX stripe */
+   research containers and panel effects */
 
 __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DWORD stride) {
     if (!verts || verts < 0x10000) return;
@@ -2300,14 +2337,34 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
+        /* Center both direct brackets and split scan lines exactly once.
+           The latter would otherwise take the BR shift below. */
+        if (caller==0x711D46 && vcount==2 && stride==0x14 &&
+            owner>=0x6C4919 && owner<=0x6CC5B4 &&
+            !IsBadReadPtr((void*)verts,2*0x14)) {
+            int anchor=info_fx_anchor(g_saved_ebp2);
+            if (anchor) {
+                float *v=(float*)verts;
+                float dx=g_shift,dy=0;
+                if (anchor==FX_SQUAD_SHIP && g_exe) {
+                    /* Right frame midpoint (641.5,316) -> ship (400,300). */
+                    float scale=*(DWORD*)(g_exe+0xc51280-0x400000)/600.f;
+                    dx-=(641.5f-400)*scale;
+                    dy=(300-316)*scale;
+                }
+                v[0]+=dx; v[5]+=dx;
+                v[1]+=dy; v[6]+=dy;
+                return;
+            }
+        }
         /* v27: BR panel FX strip. The screenselect panel's decorative
            zigzag stripe draws as design-space lines (FUN_00711c0a ->
            471f6 call site 0x711D46) authored at design x ~603-872
            (bottom-right of the 800 box) but drawn UN-shifted. Anchor it
            to the 16:9 corner: the panel's authored right edge (793) must
            land at W-7 (the original 4:3 margin).
-           ONLY the BR renderer's call sites (rva2 0x2C4A2C/0x2C4A50 in
-           the runtime-rewritten 0x42C4xx block) - other line users
+           Shared split-line returns (rva2 0x2C4A2C/0x2C4A50) after
+           the info screen exceptions above - other line users
            (e.g. the BL squad-panel capacity triangles at 0x37F9A4)
            must stay untouched. */
         if (g_shift > 1.0f && caller == 0x711D46 && g_exe &&
@@ -5117,6 +5174,7 @@ static DWORD WINAPI worker(LPVOID arg) {
     patch_popup_clamp(exe);
     patch_action_hooks(exe);
     patch_ai_qol(exe);
+    patch_scene_hook(exe);
     for (int i = 0; i < 40; i++) {
         Sleep(3000);
         design_width_override(exe);

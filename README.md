@@ -2,7 +2,7 @@
 
 Play the **Windows Steam edition of Haegemonia: Legions of Iron** in 16:9 at 1920×1080, 2560×1440 or 3840×2160. The fix widens the view while keeping the interface, text and mouse targets in proportion.
 
-**Source: 1.1-v103-stable** · [release-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/v1.1) · [Installation](assets/release-1.1/README.txt) · [Manual setup and removal](assets/release-1.1/MANUAL.txt) · [tools-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/tools-1.1)
+**Source: 1.1-v140-stable** · [release-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/v1.1) · [Installation](assets/release-1.1/README.txt) · [Manual setup and removal](assets/release-1.1/MANUAL.txt) · [tools-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/tools-1.1)
 
 ![Haegemonia running with the widescreen fix](screenshots/Game_20F88KtIcN.jpg)
 
@@ -21,7 +21,7 @@ Play the **Windows Steam edition of Haegemonia: Legions of Iron** in 16:9 at 192
 Download **[release-1.1.zip](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/download/v1.1/release-1.1.zip)**. GitHub's automatic source archives lack the packaged DLLs and game assets.
 
 1. Extract the mod ZIP into its own folder. Run `Install.bat` and confirm the game directory. Setup saves the files it replaces, including local dgVoodoo components, in `Nx-Widescreen-1.1-Backup` beside `Game.exe`.
-2. Launch the game and select your resolution. The main menu shows `widescreen-fix 1.1-v103-stable by .Nx` next to the game's version.
+2. Launch the game and select your resolution. The main menu shows `widescreen-fix 1.1-v140-stable by .Nx` next to the game's version.
 
 **To remove the mod**, close the game and run `Uninstall.bat` from the extracted package. Keep the backup folder until removal. Uninstall before changing languages or reinstalling. If you prefer to copy files yourself, use the [manual guide](assets/release-1.1/MANUAL.txt) for both installation and removal.
 
@@ -62,7 +62,7 @@ Install [w64devkit](https://github.com/skeeto/w64devkit) with 32-bit GCC support
 .\tools\build.bat    # Build all five applications into tools\bin
 ```
 
-[hghook.c](hghook.c) implements the fix. The 32-bit proxy uses `proxy.def`, `stubs.inc` and `resolve.inc` to forward video calls to the game's original Bink library. Builds are local. For a full installation, use the matching release package; the installer source expects its packaged `Payload` directory.
+[hghook.c](hghook.c) implements the fix. The 32-bit proxy uses `proxy.def`, `stubs.inc` and `resolve.inc` to forward video calls to the game's original Bink library. The build uses D3DCompiler 47 to embed the planet cloud mask from `cloud.hlsl`. Builds are local. For a full installation, use the matching release package; the installer source expects its packaged `Payload` directory.
 
 See the [technical reference](DECOMPILE.md), [map format](MAP_SUBPROJECT.md), [scripting guide](SCRIPTING_REFERENCE.md) and [shared campaign names](assets/release-1.1/Payload/Game_Inf/GameText/MISSING.txt).
 
