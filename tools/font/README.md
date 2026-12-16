@@ -1,5 +1,7 @@
 # Font editor
 
+> The text in this README was written by AI.
+
 [All tools](../README.md) · [Source](src/) · [Font format](https://github.com/cat-rush/haegemonia-widescreen-fix/blob/tools-1.2/DECOMPILE.md#text-and-fonts)
 
 Build with `.\tools\font\build.bat` from the workspace root. Launch `tools\bin\chrtool.exe` to open a `.chr`, edit glyph rectangles or generate an atlas from a system font. Keep the `.chr` and its referenced images together.

@@ -1,5 +1,7 @@
 # Invention Editor
 
+> The text in this README was written by AI.
+
 [All tools](../README.md) · [Source](src/)
 
 Run `inventioneditor.exe` next to `Game.exe`. It opens `Game_Inf\Inventions` automatically. **Open folder** accepts the game directory, `Game_Inf` or a folder containing the tables. Drop a table on the window or pass it on the command line to filter the catalog to that file. Other tables in the folder stay available for links and searches.

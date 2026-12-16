@@ -1,5 +1,7 @@
 # Haegemonia tools
 
+> The text in this README was written by AI.
+
 Run `.\tools\build.bat` from the workspace root with w64devkit installed in `C:\w64devkit` or on `PATH`. Open the results in `tools/bin/`. Each project can also be built on its own:
 
 | Project | Build from workspace root | Output in `tools/bin/` |
