@@ -1,5 +1,7 @@
 # INF converter
 
+> The text in this README was written by AI.
+
 [All tools](../README.md) · [Source](src/inftool.c) · [INF grammar](https://github.com/cat-rush/haegemonia-widescreen-fix/blob/tools-1.2/MAP_SUBPROJECT.md#L29-L41)
 
 **Drag and drop:** Drop one `.inf` file onto `inftool.exe`, or drag it into the `inf>` prompt and press Enter. InfTool shows the detected format and counts. Type `y` to convert the file **in place** (binary to text, text to binary); press Enter to leave it unchanged. Encoding discards comments and text formatting. To inspect only, type `check` followed by a space, drag the file into the prompt and press Enter.

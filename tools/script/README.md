@@ -1,5 +1,7 @@
 # ScpEditor
 
+> The text in this README was written by AI.
+
 [All tools](../README.md) · [Source](src/) · [Scripting reference](https://github.com/cat-rush/haegemonia-widescreen-fix/blob/tools-1.2/SCRIPTING_REFERENCE.md)
 
 Native Win32 GUI editor for Haegemonia SCP mission scripts (Tree and Blocks views). Built with

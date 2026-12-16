@@ -1,5 +1,7 @@
 # Map editor
 
+> The text in this README was written by AI.
+
 [All tools](../README.md) · [Source](src/) · [Map format](https://github.com/cat-rush/haegemonia-widescreen-fix/blob/tools-1.2/MAP_SUBPROJECT.md)
 
 Build with `.\tools\map\build.bat` from the workspace root. Launch `tools\bin\mapeditor.exe`. Build the [INF converter](../inf/README.md) too for binary levels. The tools-1.2 build opens a temporary decoded copy and asks for a text destination on first save. The earlier tools-1.1 editor converts in place.
