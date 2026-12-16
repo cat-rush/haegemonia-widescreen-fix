@@ -2,7 +2,7 @@
 
 Play the **Windows Steam edition of Haegemonia: Legions of Iron** in 16:9 at 1920×1080, 2560×1440 or 3840×2160. The fix widens the view while keeping the interface, text and mouse targets in proportion.
 
-**Source: 1.1-v140-stable** · [release-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/v1.1) · [Installation](assets/release-1.1/README.txt) · [Manual setup and removal](assets/release-1.1/MANUAL.txt) · [tools-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/tools-1.1)
+**Source: 1.1-v140-stable** · [release-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/v1.1) · [Installation](assets/release-1.1/README.txt) · [Manual setup and removal](assets/release-1.1/MANUAL.txt) · [tools-1.2](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/tools-1.2)
 
 ![Haegemonia running with the widescreen fix](screenshots/Game_20F88KtIcN.jpg)
 
@@ -42,12 +42,13 @@ Edit `[QoL]` in [hghook.ini](hghook.ini) beside `Game.exe` with the game closed.
 
 ## Tools
 
-The [tools-1.1 package](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/tools-1.1) is independent of the widescreen fix. Keep the map editor and INF converter in the same folder. Back up your game data before saving changes.
+The [tools-1.2 package](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/tools-1.2) is independent of the widescreen fix. [Download the five applications](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/download/tools-1.2/tools-1.2.zip) or [their sources](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/download/tools-1.2/tools-1.2-source.zip). Keep the map editor and INF converter in the same folder. Back up your game data before saving changes.
 
 | Tool | Purpose |
 | --- | --- |
-| [Script editor](tools/script/) | Edit mission trees, events and packed `.scp` scripts. |
-| [Map editor](tools/map/) | Create, edit and validate `level.inf` maps. |
+| [Script editor](tools/script/) | Edit mission scripts in Tree or Blocks view and save packed `.scp` files. |
+| [Map editor](tools/map/) | Create and validate `level.inf` maps and export portable map folders. |
+| [Invention editor](tools/invention/) | Edit invention tables, prerequisites, effects and custom text. |
 | [Font editor](tools/font/) | Edit `.chr` glyphs and build font atlases. |
 | [INF converter](tools/inf/) | Inspect and convert binary and text INF data. |
 
@@ -58,7 +59,7 @@ Install [w64devkit](https://github.com/skeeto/w64devkit) with 32-bit GCC support
 ```powershell
 .\build.bat check    # Compile and link the hook without keeping a DLL
 .\build.bat          # Build binkw32.dll in the project root
-.\tools\build.bat    # Build all four applications into tools\bin
+.\tools\build.bat    # Build all five applications into tools\bin
 ```
 
 [hghook.c](hghook.c) implements the fix. The 32-bit proxy uses `proxy.def`, `stubs.inc` and `resolve.inc` to forward video calls to the game's original Bink library. The build uses D3DCompiler 47 to embed the planet cloud mask from `cloud.hlsl`. Builds are local. For a full installation, use the matching release package; the installer source expects its packaged `Payload` directory.

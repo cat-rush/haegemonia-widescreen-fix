@@ -1,6 +1,7 @@
 #include "gui.hpp"
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 
 static int fails = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FAIL: %s\n", msg); fails++; } else { printf("ok:   %s\n", msg); } } while (0)
@@ -85,14 +86,22 @@ int main() {
     CHECK(grp->children.size() == szBefore - 1, "redo reapplies delete");
 
     std::string text = app.serialize();
-    scp::saveScpFile("classic_text.scp", text, false);
-    scp::saveScpFile("classic_packed.scp", text, true);
+    namespace fs = std::filesystem;
+    auto tmp = fs::temp_directory_path() / ("scped-ops-" + std::to_string(GetCurrentProcessId()));
+    if (!fs::create_directory(tmp)) return 1;
+    auto xml = (tmp / "classic.xml").u8string();
+    auto packed = (tmp / "classic.scp").u8string();
+    scp::saveScpFile(xml, text, false);
+    scp::saveScpFile(packed, text, true);
 
     scp::App app2;
     app2.inst = app.inst;
-    CHECK(app2.load("classic_text.scp") && app2.serialize() == text, "text save/load roundtrip");
-    CHECK(app2.load("classic_packed.scp") && app2.serialize() == text, "packed save/load roundtrip");
+    CHECK(app2.load(xml) && app2.serialize() == text, "text save/load roundtrip");
+    CHECK(app2.load(packed) && app2.serialize() == text, "packed save/load roundtrip");
     CHECK(app2.packed, "packed flag detected");
+    fs::remove(fs::u8path(xml));
+    fs::remove(fs::u8path(packed));
+    CHECK(fs::remove(tmp), "no save artifacts left behind");
 
     printf(fails ? "FAILURES: %d\n" : "ALL OK\n", fails);
     return fails;

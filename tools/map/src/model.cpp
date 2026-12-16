@@ -1,8 +1,15 @@
 #include "model.hpp"
 #include <algorithm>
+#include <memory>
 #include <stdexcept>
 
 namespace hmap {
+
+std::string lower(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return out;
+}
 
 void markDirty(Sec* s) {
     while (s) { s->dirty = true; s = s->parent; }
@@ -39,6 +46,7 @@ void Sec::setVals(const std::string& n, const std::vector<std::string>& vs) {
         k = &keys.back();
         k->name = n;
     }
+    k->original.clear();
     k->vals.clear();
     for (auto& v : vs) k->vals.push_back(Val(v, needsQuote(v)));
     markDirty(this);
@@ -55,7 +63,8 @@ void Sec::delKey(const std::string& n) {
 }
 
 Sec* Sec::sub(const std::string& n) {
-    for (Sec* c : secs) if (c->name == n) return c;
+    const auto id = lower(n);
+    for (Sec* c : secs) if (lower(c->name) == id) return c;
     return nullptr;
 }
 
@@ -69,7 +78,10 @@ Sec* Sec::addSub(const std::string& n) {
 
 Sec* Sec::clone() const {
     Sec* n = new Sec(name);
-    n->raw = raw;
+    n->order = order;
+    n->leading = leading;
+    n->beforeBrace = beforeBrace;
+    n->trailing = trailing;
     n->dirty = false;
     n->keys = keys;
     for (const Sec* c : secs) {
@@ -156,7 +168,7 @@ std::string joinComma(const std::vector<std::string>& vs) {
 
 Sec* findByName(Sec* root, const std::string& id) {
     if (!root) return nullptr;
-    if (root->name == id) return root;
+    if (lower(root->name) == lower(id)) return root;
     for (Sec* c : root->secs) {
         Sec* r = findByName(c, id);
         if (r) return r;
@@ -209,14 +221,26 @@ static void trim(std::string& s) {
 static Sec* parseSec(P& p, const std::string& name, Sec* parent);
 
 static void parseBlock(P& p, Sec* s, bool allowEof) {
+    size_t order = 0;
     for (;;) {
+        const size_t start = p.i;
         p.skipWS();
+        while (!p.eof() && p.cur() == '#') {
+            while (!p.eof() && p.cur() != '\n') p.i++;
+            p.skipWS();
+        }
+        std::string leading = p.t.substr(start, p.i - start);
         if (p.eof()) {
-            if (allowEof) return;
-            p.fail("missing '}'");
+            if (!allowEof) p.fail("missing '}'");
+            s->trailing = std::move(leading);
+            return;
         }
         char c = p.cur();
-        if (c == '}') return;
+        if (c == '}') {
+            if (allowEof) p.fail("unexpected '}'");
+            s->trailing = std::move(leading);
+            return;
+        }
         if (c == '[') {
             p.i++;
             size_t ns = p.i;
@@ -225,12 +249,14 @@ static void parseBlock(P& p, Sec* s, bool allowEof) {
             std::string nm = p.t.substr(ns, p.i - ns);
             p.i++;
             Sec* sub = parseSec(p, nm, s);
+            sub->leading = std::move(leading);
+            sub->order = ++order;
             s->secs.push_back(sub);
-        } else if (c == '#') {
-            while (!p.eof() && p.cur() != '\n') p.i++;
         } else {
+            const size_t keyStart = p.i;
             std::string kn = p.ident();
             trim(kn);
+            if (kn.empty()) p.fail("expected key or section");
             p.skipSp();
             Key k;
             k.name = kn;
@@ -240,6 +266,7 @@ static void parseBlock(P& p, Sec* s, bool allowEof) {
                     p.skipSp();
                     if (p.eof()) break;
                     char c2 = p.cur();
+                    if (c2 == '#') p.fail("quote the '#' value for " + kn);
                     if (c2 == '"') {
                         p.i++;
                         size_t vs = p.i;
@@ -249,6 +276,7 @@ static void parseBlock(P& p, Sec* s, bool allowEof) {
                         p.i++;
                     } else {
                         std::string v = p.ident();
+                        if (!p.eof() && p.cur() == '#') p.fail("quote the '#' value for " + kn);
                         trim(v);
                         if (v.empty()) break;
                         k.vals.push_back(Val(v, false));
@@ -258,37 +286,58 @@ static void parseBlock(P& p, Sec* s, bool allowEof) {
                     break;
                 }
             }
-            if (!k.name.empty()) s->keys.push_back(k);
-            else p.i++;
+            k.order = ++order;
+            k.leading = std::move(leading);
+            k.original = p.t.substr(keyStart, p.i - keyStart);
+            s->keys.push_back(std::move(k));
         }
     }
 }
 
 static Sec* parseSec(P& p, const std::string& name, Sec* parent) {
+    size_t start = p.i;
     p.skipWS();
     if (p.eof() || p.cur() != '{') p.fail("expected '{' after section name");
+    auto s = std::make_unique<Sec>(name);
+    s->beforeBrace = p.t.substr(start, p.i - start);
     p.i++;
-    Sec* s = new Sec(name);
     s->parent = parent;
-    size_t start = p.i;
-    parseBlock(p, s, false);
-    s->raw = p.t.substr(start, p.i - start);
+    parseBlock(p, s.get(), false);
     p.i++;
-    return s;
+    return s.release();
 }
 
 Doc* parse(const std::string& text) {
-    Doc* d = new Doc;
+    auto d = std::make_unique<Doc>();
     d->raw = text;
     P p(text);
     parseBlock(p, d->root, true);
-    return d;
+    return d.release();
 }
 
 static void emit(std::string& o, const Sec* s, int depth) {
     std::string tab(depth, '\t');
-    for (const Key& k : s->keys) {
-        o += tab;
+    auto prefix = [&](size_t order, const std::string& leading) {
+        if (order) o += leading;
+        else if (!o.empty()) o += "\r\n" + tab;
+    };
+    // Merge keys and sections in source order. New keys precede child sections.
+    size_t i = 0, j = 0;
+    while (i < s->keys.size() || j < s->secs.size()) {
+        if (j < s->secs.size() && (i == s->keys.size() ||
+            (s->secs[j]->order && s->secs[j]->order < s->keys[i].order))) {
+            const Sec* c = s->secs[j++];
+            prefix(c->order, c->leading);
+            o += '[' + c->name + ']';
+            o += c->order ? c->beforeBrace : "\r\n" + tab;
+            o += '{';
+            emit(o, c, depth + 1);
+            o += '}';
+            continue;
+        }
+        const Key& k = s->keys[i++];
+        prefix(k.order, k.leading);
+        if (!k.original.empty()) { o += k.original; continue; }
         o += k.name;
         if (!k.vals.empty()) {
             o += '=';
@@ -298,19 +347,9 @@ static void emit(std::string& o, const Sec* s, int depth) {
                 else o += k.vals[j].s;
             }
         }
-        o += "\r\n";
     }
-    for (const Sec* c : s->secs) {
-        o += tab;
-        o += '[';
-        o += c->name;
-        o += "]\r\n";
-        o += tab;
-        o += "{\r\n";
-        emit(o, c, depth + 1);
-        o += tab;
-        o += "}\r\n";
-    }
+    if (!s->trailing.empty()) o += s->trailing;
+    else if (!s->order) o += "\r\n" + std::string(depth ? depth - 1 : 0, '\t');
 }
 
 std::string serialize(Doc* d) {

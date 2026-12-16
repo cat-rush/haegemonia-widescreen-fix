@@ -8,6 +8,7 @@ struct CmdInfo {
     const char* name;
     const char* params;
     const char* help;
+    enum Kind { Action, Structure, Expression } kind = Action;
 };
 
 struct CmdCat {

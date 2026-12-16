@@ -12,3 +12,7 @@ research/
 ghidra-proj/
 decoded*/
 assets/*/Payload/
+
+**/deploy.local.txt
+__pycache__/
+*.pyc

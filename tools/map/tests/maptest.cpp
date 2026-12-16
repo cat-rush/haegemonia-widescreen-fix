@@ -53,7 +53,7 @@ int main(int argc, char** argv) {
             printf("     %s%s\n", is.error ? "[ERROR] " : "[warn]  ", is.msg.c_str());
             if (is.error) errs++;
         }
-        if (errs) printf("     -> %d errors\n", errs);
+        if (errs) { printf("     -> %d errors\n", errs); fails++; }
         delete d;
     }
     printf(fails ? "FAILURES: %d\n" : "ALL OK\n", fails);

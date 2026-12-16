@@ -15,6 +15,8 @@ struct Val {
 struct Key {
     std::string name;
     std::vector<Val> vals;
+    size_t order = 0;
+    std::string leading, original;
 };
 
 struct Sec {
@@ -23,7 +25,9 @@ struct Sec {
     std::vector<Sec*> secs;
     Sec* parent = nullptr;
     bool dirty = false;
-    std::string raw;
+    // Original layout within the parent block. Order zero denotes a new item.
+    size_t order = 0;
+    std::string leading, beforeBrace, trailing;
 
     Sec() {}
     Sec(const std::string& n) : name(n) {}
@@ -54,6 +58,7 @@ struct Doc {
 Doc* parse(const std::string& text);
 std::string serialize(Doc* d);
 bool needsQuote(const std::string& s);
+std::string lower(const std::string& s);
 std::vector<std::string> splitComma(const std::string& s);
 std::string joinComma(const std::vector<std::string>& vs);
 Sec* findByName(Sec* root, const std::string& id);
