@@ -10,7 +10,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
         cl = e == std::wstring::npos ? cl.substr(1) : cl.substr(1, e - 1);
     }
     if (!cl.empty()) {
-        app->load(app->w2u(cl));
+        if (!app->load(app->w2u(cl))) app->newDoc();
     } else {
         app->newDoc();
     }

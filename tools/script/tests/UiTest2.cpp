@@ -4,6 +4,7 @@
 #include <string>
 #include <fstream>
 #include <sstream>
+#include <filesystem>
 
 int wmain(int argc, wchar_t** argv) {
     if (argc < 3) { printf("usage: UiTest2 <editor.exe> <test.scp>\n"); return 1; }
@@ -17,16 +18,17 @@ int wmain(int argc, wchar_t** argv) {
         printf("spawn failed\n");
         return 1;
     }
-    WaitForSingleObject(pi.hProcess, 30000);
+    DWORD code=1;
+    if (WaitForSingleObject(pi.hProcess, 30000)==WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess,&code);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
 
-    std::ifstream f("scped_uitest.txt");
+    std::ifstream f(std::filesystem::temp_directory_path()/"scped_uitest.txt");
     std::stringstream ss;
     ss << f.rdbuf();
     std::string out = ss.str();
     printf("%s", out.c_str());
-    if (out.find("RESULT: PASS") != std::string::npos && out.find("FAIL") == std::string::npos) {
+    if (!code && out.find("RESULT: PASS") != std::string::npos && out.find("FAIL") == std::string::npos) {
         printf("ALL OK\n");
         return 0;
     }

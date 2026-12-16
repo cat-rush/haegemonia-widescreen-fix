@@ -1,5 +1,6 @@
 #include "chrtool.h"
 #include <commdlg.h>
+#include <commctrl.h>
 #include <windowsx.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,14 +39,16 @@
 #define ID_PREVCOMBO  130
 #define ID_SELINFO    131
 
-#define PANEL_W 400
-#define PREVIEW_H 200
-#define STATUS_H 22
+#define ATLAS_BG RGB(26, 34, 47)
+#define PREVIEW_BG RGB(16, 23, 34)
+#define PANEL_MARGIN 14
 
 static ChrDoc g_doc;
 static HWND g_main, g_atlas, g_panel, g_prev, g_status;
+static HWND g_pageLabel, g_zoomLabel, g_previewLabel, g_previewScaleLabel;
 static HWND g_ctl[256];
-static HFONT g_uiFont;
+static HFONT g_uiFont, g_headingFont;
+static int g_line, g_row, g_panelWidth, g_panelHeight, g_panelScroll;
 static int g_zoomIdx = 0;
 static const float g_ztab[9] = { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f, 12.0f, 16.0f };
 static int g_drag = 0;
@@ -108,7 +111,7 @@ static void SetStatus(const char *fmt, ...)
     va_start(va, fmt);
     vsnprintf(buf, sizeof(buf), fmt, va);
     va_end(va);
-    SetWindowText(g_status, buf);
+    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)buf);
 }
 
 static int get_int(int id)
@@ -143,7 +146,7 @@ static HWND MakeEdit(HWND parent, int id, int x, int y, int w, int h)
 
 static HWND MakeLabel(HWND parent, const char *t, int x, int y, int w, int h)
 {
-    HWND hw = CreateWindow("STATIC", t, WS_CHILD | WS_VISIBLE,
+    HWND hw = CreateWindow("STATIC", t, WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_CENTERIMAGE | SS_ENDELLIPSIS,
                            x, y, w, h, parent, NULL, NULL, NULL);
     SendMessage(hw, WM_SETFONT, (WPARAM)g_uiFont, TRUE);
     return hw;
@@ -169,6 +172,7 @@ static HWND MakeCheck(HWND parent, const char *t, int id, int x, int y, int w, i
 static void fill_img_combo(void)
 {
     int i;
+    char summary[128] = "";
     HWND c = g_ctl[ID_IMGCOMBO];
     SendMessage(c, CB_RESETCONTENT, 0, 0);
     for (i = 0; i < (int)g_doc.nameCount; i++) {
@@ -177,6 +181,11 @@ static void fill_img_combo(void)
         SendMessage(c, CB_ADDSTRING, 0, (LPARAM)b);
     }
     if (g_doc.nameCount) SendMessage(c, CB_SETCURSEL, g_doc.curImg, 0);
+    if (g_doc.recordCount)
+        snprintf(summary, sizeof(summary), "%u glyph%s    |    %u page%s    |    %.2gx atlas",
+                 g_doc.recordCount, g_doc.recordCount == 1 ? "" : "s",
+                 g_doc.nameCount, g_doc.nameCount == 1 ? "" : "s", g_doc.S);
+    SendMessageA(g_status, SB_SETTEXTA, 1, (LPARAM)summary);
 }
 
 static void update_header_fields(void)
@@ -198,7 +207,9 @@ static void update_header_fields(void)
 
 static void update_glyph_fields(void)
 {
-    int s = g_doc.sel;
+    int s = g_doc.sel, id;
+    BOOL selected = s >= 0 && s < (int)g_doc.recordCount;
+    for (id = ID_GX; id <= ID_GLYPHAPPLY; ++id) EnableWindow(g_ctl[id], selected);
     if (s >= 0 && s < (int)g_doc.recordCount) {
         GlyphRec *g = &g_doc.glyphs[s];
         char b[64];
@@ -207,11 +218,13 @@ static void update_glyph_fields(void)
         set_int(ID_GV0, g->v0);
         set_int(ID_GU1, g->u1);
         set_int(ID_GV1, g->v1);
-        snprintf(b, sizeof(b), "glyph %d  char '%c' (0x%02X)", s, (char)(g_doc.firstChar + s),
-                 (unsigned)(g_doc.firstChar + s));
+        unsigned code = g_doc.firstChar + s;
+        snprintf(b, sizeof(b), "Glyph %d    |    %c  (0x%02X)    |    %d x %d px", s,
+                 code >= 32 && code <= 255 ? (char)code : ' ', code, g->u1 - g->u0, g->v1 - g->v0);
         SetWindowText(g_ctl[ID_SELINFO], b);
     } else {
-        SetWindowText(g_ctl[ID_SELINFO], "no glyph selected");
+        for (id = ID_GX; id <= ID_GV1; ++id) SetWindowText(g_ctl[id], "");
+        SetWindowText(g_ctl[ID_SELINFO], "Select a glyph in the atlas.");
     }
 }
 
@@ -222,6 +235,15 @@ static void refresh_all(void)
     update_scroll();
     InvalidateRect(g_atlas, NULL, TRUE);
     InvalidateRect(g_prev, NULL, TRUE);
+}
+
+static void font_title(void)
+{
+    char title[MAX_PATH + 64];
+    const char *name = strrchr(g_doc.srcPath, '\\');
+    name = name ? name + 1 : g_doc.srcPath;
+    snprintf(title, sizeof(title), "%s%sHaegemonia Font Editor", name, *name ? "  -  " : "");
+    SetWindowText(g_main, title);
 }
 
 static int CALLBACK EnumFamProc(const LOGFONTA *lf, const TEXTMETRICA *tm, DWORD type, LPARAM lParam)
@@ -267,16 +289,20 @@ static void do_open(void)
     ofn.nMaxFile = sizeof(path);
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (!GetOpenFileNameA(&ofn)) return;
-    doc_free(&g_doc);
-    doc_init(&g_doc);
-    if (!chr_load(&g_doc, path, err, sizeof(err))) {
+    ChrDoc next;
+    doc_init(&next);
+    if (!chr_load(&next, path, err, sizeof(err))) {
+        doc_free(&next);
         MessageBox(g_main, err, "Load failed", MB_ICONERROR);
         SetStatus("load failed: %s", err);
         return;
     }
+    doc_free(&g_doc);
+    g_doc = next;
+    g_undo_n = 0;
     refresh_all();
-    SetStatus("%s : %d glyphs, %d page(s), S=%.2f%s", g_doc.srcPath, (int)g_doc.recordCount,
-              (int)g_doc.nameCount, g_doc.S, err[0] ? " (partial)" : "");
+    font_title();
+    SetStatus("%s%s", g_doc.srcPath, err[0] ? " (partial)" : "");
     if (err[0]) MessageBox(g_main, err, "Load warning", MB_ICONWARNING);
     SetFocus(g_atlas);
 }
@@ -318,6 +344,7 @@ static void do_save_chr(void)
         return;
     }
     track_saved_path(path);
+    font_title();
     SetStatus("saved %s", path);
 }
 
@@ -485,7 +512,9 @@ static void do_build(void)
         MessageBox(g_main, err, "Build failed", MB_ICONERROR);
         return;
     }
+    g_undo_n = 0;
     refresh_all();
+    font_title();
     SetStatus("built %s: %d glyphs, %d page(s) %dx%d, cell %ux%u, S=%.0f", fam, (int)g_doc.recordCount,
               (int)g_doc.nameCount, (int)g_doc.imgW[0], (int)g_doc.imgH[0],
               (int)g_doc.cellW, (int)g_doc.cellH, g_doc.S);
@@ -585,11 +614,7 @@ static void zoom_at(int wheel, int mx, int my)
             ih = (int)(g_doc.imgH[g_doc.curImg] * z1 + 0.5f);
             set_bar(SB_HORZ, iw, rc.right, (int)(imgX * z1 - mx + 0.5f));
             set_bar(SB_VERT, ih, rc.bottom, (int)(imgY * z1 - my + 0.5f));
-            SetStatus(nz == 0 ? "zoom fit: content %dx%d, view %dx%d" :
-                      "zoom %gx: content %dx%d, view %dx%d%s%s",
-                      g_ztab[nz], iw, ih, rc.right, rc.bottom,
-                      iw > rc.right ? " [H scroll]" : "",
-                      ih > rc.bottom ? " [V scroll]" : "");
+            SetStatus("Atlas: %.2gx    |    %d x %d px    |    View: %ld x %ld px", z1, iw, ih, rc.right, rc.bottom);
         }
     }
     update_scroll();
@@ -597,17 +622,33 @@ static void zoom_at(int wheel, int mx, int my)
     InvalidateRect(g_atlas, NULL, TRUE);
 }
 
+static void empty_hint(HDC dc, HWND hw, const char *heading, const char *hint)
+{
+    RECT rc;
+    GetClientRect(hw, &rc);
+    int mid = rc.bottom / 2;
+    HGDIOBJ old = SelectObject(dc, g_headingFont);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(221, 231, 245));
+    rc.top = mid - g_line - 6; rc.bottom = mid - 2;
+    DrawTextA(dc, heading, -1, &rc, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    SelectObject(dc, g_uiFont);
+    SetTextColor(dc, RGB(160, 179, 203));
+    rc.top = mid + 2; rc.bottom = mid + g_line + 6;
+    DrawTextA(dc, hint, -1, &rc, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    SelectObject(dc, old);
+}
+
 static void paint_atlas(HWND hw)
 {
     PAINTSTRUCT ps;
-    RECT rc;
     HDC dc;
     float z, ox, oy;
     int i;
     HBRUSH br;
     update_scroll();
     dc = BeginPaint(hw, &ps);
-    br = CreateSolidBrush(RGB(10, 10, 10));
+    br = CreateSolidBrush(ATLAS_BG);
     FillRect(dc, &ps.rcPaint, br);
     DeleteObject(br);
     z = atlas_zoom(hw, &ox, &oy);
@@ -641,8 +682,12 @@ static void paint_atlas(HWND hw)
         SelectObject(mem, os);
         DeleteDC(mem);
         DeleteObject(dib);
-        for (i = 0; i < (int)g_doc.recordCount; i++) {
-            GlyphRec *g = &g_doc.glyphs[i];
+        /* Paint the selection last so neighboring glyphs cannot obscure its handles. */
+        for (i = 0; i <= (int)g_doc.recordCount; i++) {
+            int selected = i == (int)g_doc.recordCount;
+            if (selected && (g_doc.sel < 0 || g_doc.sel >= i)) break;
+            if (!selected && i == g_doc.sel) continue;
+            GlyphRec *g = &g_doc.glyphs[selected ? g_doc.sel : i];
             int x0, y0, x1, y1;
             HPEN pen;
             HGDIOBJ op;
@@ -651,16 +696,15 @@ static void paint_atlas(HWND hw)
             y0 = (int)(oy + g->v0 * z);
             x1 = (int)(ox + g->u1 * z);
             y1 = (int)(oy + g->v1 * z);
-            pen = CreatePen(PS_SOLID, 1, (i == g_doc.sel) ? RGB(255, 80, 80) : RGB(60, 200, 60));
+            pen = CreatePen(PS_SOLID, selected ? 2 : 1, selected ? RGB(255, 194, 80) : RGB(71, 110, 145));
             op = SelectObject(dc, pen);
             SelectObject(dc, GetStockObject(NULL_BRUSH));
             Rectangle(dc, x0, y0, x1, y1);
             SelectObject(dc, op);
             DeleteObject(pen);
-            if (i == g_doc.sel) {
-                HBRUSH cb2 = CreateSolidBrush(RGB(255, 255, 0));
+            if (selected) {
+                HBRUSH cb2 = CreateSolidBrush(RGB(255, 222, 139));
                 RECT r2;
-                char lab[8];
                 r2.left = x0 - 3; r2.top = y0 - 3; r2.right = x0 + 3; r2.bottom = y0 + 3;
                 FillRect(dc, &r2, cb2);
                 r2.left = x1 - 3; r2.right = x1 + 3;
@@ -670,17 +714,11 @@ static void paint_atlas(HWND hw)
                 r2.left = x0 - 3; r2.right = x0 + 3;
                 FillRect(dc, &r2, cb2);
                 DeleteObject(cb2);
-                snprintf(lab, sizeof(lab), "%c", (char)(g_doc.firstChar + i));
-                SetBkMode(dc, TRANSPARENT);
-                SetTextColor(dc, RGB(255, 255, 100));
-                TextOut(dc, x0 + 2, y0 - 16, lab, (int)strlen(lab));
             }
         }
     } else {
-        RECT rc2 = { 0, 0, 400, 40 };
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(160, 160, 160));
-        DrawText(dc, "no atlas loaded - use Open (top right panel)", -1, &rc2, DT_LEFT | DT_TOP);
+        empty_hint(dc, hw, "Font atlas", g_doc.nameCount ? "Image unavailable. Check the page name and folder."
+                   : "Open a CHR file or build a font from the right panel.");
     }
     EndPaint(hw, &ps);
 }
@@ -923,16 +961,15 @@ static void paint_preview(HWND hw)
     float z = (float)g_prevScale;
     int x = 8, y = 8;
     int lineH = (int)(g_doc.cellH * z);
-    HBRUSH br = CreateSolidBrush(RGB(10, 10, 10));
+    HBRUSH br = CreateSolidBrush(PREVIEW_BG);
+    HDC pages[MAX_IMG] = {0};
+    HBITMAP bitmaps[MAX_IMG] = {0};
     FillRect(dc, &ps.rcPaint, br);
     DeleteObject(br);
     if (lineH < 4) lineH = 4;
     GetClientRect(hw, &rc);
     if (!g_doc.recordCount) {
-        RECT r2 = { 8, 8, rc.right, 40 };
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(160, 160, 160));
-        DrawText(dc, "preview: load or build a font first", -1, &r2, DT_LEFT | DT_TOP);
+        empty_hint(dc, hw, "Live preview", "Your sample text will appear here.");
         EndPaint(hw, &ps);
         return;
     }
@@ -954,36 +991,33 @@ static void paint_preview(HWND hw)
         dw = (int)((sw / g_doc.S + 1.0f) * z + 0.5f);
         dh = (int)(sh * z / g_doc.S + 0.5f);
         if (x + dw > rc.right - 8) { x = 8; y += lineH; }
+        if (y >= rc.bottom) break;
         if (page < (int)g_doc.nameCount && g_doc.imgLoaded[page] && g_doc.prem[page] && sw > 0 && sh > 0) {
-            int iw = (int)g_doc.imgW[page], ih = (int)g_doc.imgH[page];
-            BITMAPINFO bi;
-            void *pv = NULL;
-            HBITMAP dib;
-            HDC mem;
-            HGDIOBJ os;
-            BLENDFUNCTION bf;
-            memset(&bi, 0, sizeof(bi));
-            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-            bi.bmiHeader.biWidth = iw;
-            bi.bmiHeader.biHeight = -ih;
-            bi.bmiHeader.biPlanes = 1;
-            bi.bmiHeader.biBitCount = 32;
-            bi.bmiHeader.biCompression = BI_RGB;
-            dib = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &pv, NULL, 0);
-            mem = CreateCompatibleDC(dc);
-            os = SelectObject(mem, dib);
-            memcpy(pv, g_doc.prem[page], (size_t)iw * ih * 4);
-            GdiFlush();
-            bf.BlendOp = AC_SRC_OVER;
-            bf.BlendFlags = 0;
-            bf.SourceConstantAlpha = 255;
-            bf.AlphaFormat = AC_SRC_ALPHA;
-            AlphaBlend(dc, x, y, dw, dh, mem, g->u0, g->v0, sw, sh, bf);
-            SelectObject(mem, os);
-            DeleteDC(mem);
-            DeleteObject(dib);
+            /* A sample often uses the same multi-megabyte page for every glyph. */
+            if (!pages[page]) {
+                int iw = (int)g_doc.imgW[page], ih = (int)g_doc.imgH[page];
+                BITMAPINFO bi = {0};
+                void *pv = NULL;
+                bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                bi.bmiHeader.biWidth = iw;
+                bi.bmiHeader.biHeight = -ih;
+                bi.bmiHeader.biPlanes = 1;
+                bi.bmiHeader.biBitCount = 32;
+                bi.bmiHeader.biCompression = BI_RGB;
+                pages[page] = CreateCompatibleDC(dc);
+                bitmaps[page] = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &pv, NULL, 0);
+                if (!pages[page] || !bitmaps[page] || !pv) break;
+                memcpy(pv, g_doc.prem[page], (size_t)iw * ih * 4);
+                SelectObject(pages[page], bitmaps[page]);
+            }
+            BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            AlphaBlend(dc, x, y, dw, dh, pages[page], g->u0, g->v0, sw, sh, bf);
         }
         x += dw;
+    }
+    for (i = 0; i < MAX_IMG; i++) {
+        if (pages[i]) DeleteDC(pages[i]);
+        if (bitmaps[i]) DeleteObject(bitmaps[i]);
     }
     EndPaint(hw, &ps);
 }
@@ -998,19 +1032,174 @@ static LRESULT CALLBACK PrevProc(HWND hw, UINT msg, WPARAM w, LPARAM l)
     return DefWindowProc(hw, msg, w, l);
 }
 
-static void layout_children(void)
+static int text_width(const char *text, HFONT font)
+{
+    SIZE size = {0};
+    HDC dc = GetDC(g_main);
+    HGDIOBJ old = SelectObject(dc, font);
+    GetTextExtentPoint32A(dc, text, (int)strlen(text), &size);
+    SelectObject(dc, old);
+    ReleaseDC(g_main, dc);
+    return size.cx;
+}
+
+static int section(const char *title, int y, int width)
+{
+    int x = PANEL_MARGIN, labelWidth = text_width(title, g_headingFont) + 8;
+    HWND heading = MakeLabel(g_panel, title, x, y, labelWidth, g_row);
+    SendMessage(heading, WM_SETFONT, (WPARAM)g_headingFont, TRUE);
+    CreateWindow("STATIC", "", WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ,
+                 x + labelWidth, y + g_row / 2, max(1, width - labelWidth), 2, g_panel, NULL, NULL, NULL);
+    return y + g_row + 6;
+}
+
+static void field(int id, const char *label, int x, int y, int width)
+{
+    MakeLabel(g_panel, label, x, y, width, g_line + 2);
+    g_ctl[id] = MakeEdit(g_panel, id, x, y + g_line + 5, width, g_row);
+}
+
+static void make_inspector(void)
+{
+    const char *metrics[] = { "Cell W", "Cell H", "First char", "Count" };
+    const char *coords[] = { "Page", "Left", "Top", "Right", "Bottom" };
+    int x = PANEL_MARGIN, gap = 8;
+    int width = g_panelWidth - 2 * x - GetSystemMetrics(SM_CXVSCROLL);
+    int row = g_line + 5 + g_row + gap, col, i;
+    int y = section("Font metrics", 8, width);
+    int apply = max(70, text_width("Apply", g_uiFont) + 24);
+    field(ID_NAMES, "Atlas files (comma-separated)", x, y, width - apply - gap);
+    g_ctl[ID_NAMESOK] = MakeButton(g_panel, "Apply", ID_NAMESOK, x + width - apply, y + g_line + 5, apply, g_row);
+    y += row;
+    col = (width + gap) / 4;
+    for (i = 0; i < 4; i++) field(ID_CELLW + i, metrics[i], x + i * col, y, col - gap);
+    y += row;
+    g_ctl[ID_HDRAPPLY] = MakeButton(g_panel, "Apply metrics", ID_HDRAPPLY, x, y, width, g_row + 2);
+
+    y = section("Selected glyph", y + g_row + 20, width);
+    g_ctl[ID_SELINFO] = MakeLabel(g_panel, "", x, y, width, g_line + 4);
+    y += g_line + 12;
+    col = (width + gap) / 5;
+    for (i = 0; i < 5; i++) field(ID_GX + i, coords[i], x + i * col, y, col - gap);
+    y += row;
+    g_ctl[ID_GLYPHAPPLY] = MakeButton(g_panel, "Apply glyph", ID_GLYPHAPPLY, x, y, width, g_row + 2);
+    y += g_row + 10;
+    MakeLabel(g_panel, "Drag edges to resize. Arrows nudge.", x, y, width, g_line + 3);
+    y += g_line + 4;
+    MakeLabel(g_panel, "PgUp / PgDn: select     Ctrl+Z: undo", x, y, width, g_line + 3);
+
+    y = section("Generate font", y + g_line + 20, width);
+    g_ctl[ID_FONTCOMBO] = MakeCombo(g_panel, ID_FONTCOMBO, x, y, width, 400, 1);
+    y += g_row + 10;
+    col = (width + gap) / 4;
+    field(ID_SIZE, "Size (px)", x, y, col - gap);
+    MakeLabel(g_panel, "Scale", x + col, y, col - gap, g_line + 2);
+    g_ctl[ID_SCALECOMBO] = MakeCombo(g_panel, ID_SCALECOMBO, x + col, y + g_line + 5, col - gap, 200, 1);
+    g_ctl[ID_BOLD] = MakeCheck(g_panel, "Bold", ID_BOLD, x + 2 * col, y + g_line + 5, col - gap, g_row);
+    g_ctl[ID_ITAL] = MakeCheck(g_panel, "Italic", ID_ITAL, x + 3 * col, y + g_line + 5, col - gap, g_row);
+    y += row;
+    field(ID_PADH, "Pad X", x, y, col - gap);
+    field(ID_PADV, "Pad Y", x + col, y, col - gap);
+    field(ID_CELLH2, "Line height (0 = auto)", x + 2 * col, y, width - 2 * col);
+    y += row + 4;
+    g_ctl[ID_BUILD] = MakeButton(g_panel, "Build font", ID_BUILD, x, y, width, g_row + 6);
+    g_panelHeight = y + g_row + 20;
+    set_int(ID_SIZE, 10); set_int(ID_PADH, 0); set_int(ID_PADV, 2); set_int(ID_CELLH2, 12);
+    update_glyph_fields();
+    fill_font_combo();
+}
+
+static void scroll_inspector(int pos)
 {
     RECT rc;
+    SCROLLINFO si = {0};
+    GetClientRect(g_panel, &rc);
+    pos = max(0, min(pos, g_panelHeight - rc.bottom));
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    si.nMax = g_panelHeight - 1;
+    si.nPage = rc.bottom;
+    si.nPos = pos;
+    SetScrollInfo(g_panel, SB_VERT, &si, TRUE);
+    if (pos != g_panelScroll) {
+        int dy = g_panelScroll - pos;
+        g_panelScroll = pos;
+        for (HWND c = GetWindow(g_panel, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+            RECT r;
+            GetWindowRect(c, &r);
+            MapWindowPoints(NULL, g_panel, (POINT *)&r, 2);
+            SetWindowPos(c, NULL, r.left, r.top + dy, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+        }
+        RedrawWindow(g_panel, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
+}
+
+static void layout_children(void)
+{
+    RECT rc, status;
+    int buttons[] = {ID_OPEN, ID_SAVECHR, ID_SAVETGA, ID_EXPORT};
+    int x = 8, y = 7, h = g_row + 4;
+    if (!g_status || IsIconic(g_main)) return;
     GetClientRect(g_main, &rc);
-    MoveWindow(g_atlas, 0, 0, max(50, rc.right - PANEL_W), max(50, rc.bottom - PREVIEW_H - STATUS_H), TRUE);
-    MoveWindow(g_panel, max(50, rc.right - PANEL_W), 0, PANEL_W, max(50, rc.bottom - PREVIEW_H - STATUS_H), TRUE);
-    MoveWindow(g_prev, 0, max(0, rc.bottom - PREVIEW_H - STATUS_H), rc.right, PREVIEW_H, TRUE);
-    MoveWindow(g_status, 0, max(0, rc.bottom - STATUS_H), rc.right, STATUS_H, TRUE);
+    SendMessage(g_status, WM_SIZE, 0, 0);
+    GetClientRect(g_status, &status);
+    int parts[] = {rc.right - max(310, g_line * 16), -1};
+    SendMessage(g_status, SB_SETPARTS, 2, (LPARAM)parts);
+    for (int i = 0; i < 4; ++i) {
+        char text[64];
+        GetWindowTextA(g_ctl[buttons[i]], text, sizeof(text));
+        int w = text_width(text, g_uiFont) + 28;
+        MoveWindow(g_ctl[buttons[i]], x, y, w, h, TRUE);
+        x += w + 6;
+    }
+    int page = text_width("Atlas page", g_uiFont) + 10, zoom = text_width("Zoom", g_uiFont) + 10;
+    x += 18;
+    if (x + page + zoom + 260 > rc.right) { x = 8; y += h + 6; }
+    int list = min(300, rc.right - x - page - zoom - 120);
+    MoveWindow(g_pageLabel, x, y, page, h, TRUE);
+    MoveWindow(g_ctl[ID_IMGCOMBO], x + page, y + 2, list, 300, TRUE);
+    x += page + list + 16;
+    MoveWindow(g_zoomLabel, x, y, zoom, h, TRUE);
+    MoveWindow(g_ctl[ID_ZOOMCOMBO], x + zoom, y + 2, 90, 300, TRUE);
+
+    int top = y + h + 7, bottom = rc.bottom - status.bottom;
+    int left = rc.right - g_panelWidth, width = left - 12;
+    int sample = g_line * 2 + 12, preview = min(158, max(70, (bottom - top) / 5));
+    int split = bottom - preview - sample - h - 22;
+    MoveWindow(g_panel, left, top, g_panelWidth, bottom - top, TRUE);
+    scroll_inspector(g_panelScroll);
+    MoveWindow(g_atlas, 8, top, width, max(1, split - top), TRUE);
+    MoveWindow(g_previewLabel, 8, split + 4, width - 185, h, TRUE);
+    MoveWindow(g_previewScaleLabel, left - 180, split + 4, 82, h, TRUE);
+    MoveWindow(g_ctl[ID_PREVCOMBO], left - 94, split + 6, 90, 200, TRUE);
+    MoveWindow(g_ctl[ID_SAMPLE], 8, split + h + 8, width, sample, TRUE);
+    MoveWindow(g_prev, 8, bottom - preview - 6, width, preview, TRUE);
 }
 
 static LRESULT CALLBACK PanelProc(HWND hw, UINT msg, WPARAM w, LPARAM l)
 {
     if (msg == WM_COMMAND) return SendMessage(g_main, WM_COMMAND, w, l);
+    if (msg == WM_MOUSEWHEEL) {
+        scroll_inspector(g_panelScroll - MulDiv(GET_WHEEL_DELTA_WPARAM(w), g_row * 3, WHEEL_DELTA));
+        return 0;
+    }
+    if (msg == WM_VSCROLL) {
+        SCROLLINFO si = {0};
+        si.cbSize = sizeof(si); si.fMask = SIF_ALL;
+        GetScrollInfo(hw, SB_VERT, &si);
+        int pos = g_panelScroll;
+        switch (LOWORD(w)) {
+        case SB_TOP: pos = 0; break;
+        case SB_BOTTOM: pos = g_panelHeight; break;
+        case SB_LINEUP: pos -= g_row; break;
+        case SB_LINEDOWN: pos += g_row; break;
+        case SB_PAGEUP: pos -= si.nPage; break;
+        case SB_PAGEDOWN: pos += si.nPage; break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: pos = si.nTrackPos; break;
+        }
+        scroll_inspector(pos);
+        return 0;
+    }
     return DefWindowProc(hw, msg, w, l);
 }
 
@@ -1023,21 +1212,21 @@ static LRESULT CALLBACK MainProc(HWND hw, UINT msg, WPARAM w, LPARAM l)
                                0, 0, 100, 100, hw, NULL, NULL, NULL);
         g_prev = CreateWindow("ChrToolPreview", "", WS_CHILD | WS_VISIBLE | WS_BORDER,
                               0, 0, 100, 100, hw, NULL, NULL, NULL);
-        g_panel = CreateWindow("ChrToolPanel", "", WS_CHILD | WS_VISIBLE,
-                               0, 0, PANEL_W, 100, hw, NULL, NULL, NULL);
-        g_status = CreateWindow("STATIC", "", WS_CHILD | WS_VISIBLE,
-                                0, 0, 100, STATUS_H, hw, NULL, NULL, NULL);
+        g_panel = CreateWindow("ChrToolPanel", "", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_VSCROLL,
+                               0, 0, g_panelWidth, 100, hw, NULL, NULL, NULL);
+        g_status = CreateWindow(STATUSCLASSNAMEA, "", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
+                                0, 0, 100, g_row, hw, NULL, NULL, NULL);
         SendMessage(g_status, WM_SETFONT, (WPARAM)g_uiFont, TRUE);
+        SendMessage(g_status, SB_SETMINHEIGHT, g_line + 5, 0);
 
-        g_ctl[ID_OPEN] = MakeButton(g_panel, "Open", ID_OPEN, 8, 8, 88, 24);
-        g_ctl[ID_SAVECHR] = MakeButton(g_panel, "Save chr", ID_SAVECHR, 99, 8, 96, 24);
-        g_ctl[ID_SAVETGA] = MakeButton(g_panel, "SaveTGA", ID_SAVETGA, 198, 8, 96, 24);
-        g_ctl[ID_EXPORT] = MakeButton(g_panel, "Export", ID_EXPORT, 297, 8, 96, 24);
-
-        MakeLabel(g_panel, "Page:", 8, 40, 34, 20);
-        g_ctl[ID_IMGCOMBO] = MakeCombo(g_panel, ID_IMGCOMBO, 44, 38, 140, 300, 1);
-        MakeLabel(g_panel, "Zoom:", 190, 40, 36, 20);
-        g_ctl[ID_ZOOMCOMBO] = MakeCombo(g_panel, ID_ZOOMCOMBO, 228, 38, 110, 200, 1);
+        g_ctl[ID_OPEN] = MakeButton(hw, "Open CHR...", ID_OPEN, 0, 0, 0, 0);
+        g_ctl[ID_SAVECHR] = MakeButton(hw, "Save CHR...", ID_SAVECHR, 0, 0, 0, 0);
+        g_ctl[ID_SAVETGA] = MakeButton(hw, "Save TGA...", ID_SAVETGA, 0, 0, 0, 0);
+        g_ctl[ID_EXPORT] = MakeButton(hw, "Export...", ID_EXPORT, 0, 0, 0, 0);
+        g_pageLabel = MakeLabel(hw, "Atlas page", 0, 0, 0, 0);
+        g_ctl[ID_IMGCOMBO] = MakeCombo(hw, ID_IMGCOMBO, 0, 0, 140, 300, 1);
+        g_zoomLabel = MakeLabel(hw, "Zoom", 0, 0, 0, 0);
+        g_ctl[ID_ZOOMCOMBO] = MakeCombo(hw, ID_ZOOMCOMBO, 0, 0, 110, 300, 1);
         {
             static const char *zl[9] = { "fit", "1x", "2x", "3x", "4x", "6x", "8x", "12x", "16x" };
             int zi;
@@ -1045,75 +1234,33 @@ static LRESULT CALLBACK MainProc(HWND hw, UINT msg, WPARAM w, LPARAM l)
         }
         SendMessage(g_ctl[ID_ZOOMCOMBO], CB_SETCURSEL, 0, 0);
 
-        MakeLabel(g_panel, "Names:", 8, 68, 42, 20);
-        g_ctl[ID_NAMES] = MakeEdit(g_panel, ID_NAMES, 50, 66, 270, 22);
-        g_ctl[ID_NAMESOK] = MakeButton(g_panel, "Set", ID_NAMESOK, 324, 66, 62, 22);
-
-        MakeLabel(g_panel, "cell W", 8, 96, 38, 20);
-        g_ctl[ID_CELLW] = MakeEdit(g_panel, ID_CELLW, 48, 94, 52, 22);
-        MakeLabel(g_panel, "cell H", 104, 96, 38, 20);
-        g_ctl[ID_CELLH] = MakeEdit(g_panel, ID_CELLH, 144, 94, 52, 22);
-        MakeLabel(g_panel, "first char", 200, 96, 52, 20);
-        g_ctl[ID_FIRST] = MakeEdit(g_panel, ID_FIRST, 254, 94, 46, 22);
-        MakeLabel(g_panel, "glyph count", 8, 122, 66, 20);
-        g_ctl[ID_COUNT] = MakeEdit(g_panel, ID_COUNT, 76, 120, 46, 22);
-        g_ctl[ID_HDRAPPLY] = MakeButton(g_panel, "Apply header", ID_HDRAPPLY, 126, 120, 80, 22);
-        g_ctl[ID_SELINFO] = MakeLabel(g_panel, "-", 210, 122, 184, 20);
-
-        MakeLabel(g_panel, "page", 8, 152, 30, 20);
-        g_ctl[ID_GX] = MakeEdit(g_panel, ID_GX, 40, 150, 52, 22);
-        MakeLabel(g_panel, "U left", 96, 152, 34, 20);
-        g_ctl[ID_GU0] = MakeEdit(g_panel, ID_GU0, 132, 150, 52, 22);
-        MakeLabel(g_panel, "V top", 188, 152, 34, 20);
-        g_ctl[ID_GV0] = MakeEdit(g_panel, ID_GV0, 224, 150, 52, 22);
-        MakeLabel(g_panel, "U right", 8, 180, 40, 20);
-        g_ctl[ID_GU1] = MakeEdit(g_panel, ID_GU1, 50, 178, 52, 22);
-        MakeLabel(g_panel, "V bottom", 106, 180, 52, 20);
-        g_ctl[ID_GV1] = MakeEdit(g_panel, ID_GV1, 160, 178, 52, 22);
-        g_ctl[ID_GLYPHAPPLY] = MakeButton(g_panel, "Apply glyph", ID_GLYPHAPPLY, 216, 178, 70, 22);
-        MakeLabel(g_panel, "wheel zoom / drag edges-corners / arrows nudge / Ctrl+Z", 8, 206, 390, 18);
-
-        g_ctl[ID_FONTCOMBO] = MakeCombo(g_panel, ID_FONTCOMBO, 8, 232, 384, 400, 1);
-        MakeLabel(g_panel, "size px", 8, 266, 42, 20);
-        g_ctl[ID_SIZE] = MakeEdit(g_panel, ID_SIZE, 52, 264, 60, 22);
-        SetWindowText(g_ctl[ID_SIZE], "10");
-        g_ctl[ID_BOLD] = MakeCheck(g_panel, "bold", ID_BOLD, 118, 266, 56, 20);
-        g_ctl[ID_ITAL] = MakeCheck(g_panel, "ital", ID_ITAL, 176, 266, 56, 20);
-        MakeLabel(g_panel, "atlas scale", 236, 266, 60, 20);
-        g_ctl[ID_SCALECOMBO] = MakeCombo(g_panel, ID_SCALECOMBO, 298, 264, 80, 200, 1);
+        make_inspector();
         SendMessage(g_ctl[ID_SCALECOMBO], CB_ADDSTRING, 0, (LPARAM)"1x");
         SendMessage(g_ctl[ID_SCALECOMBO], CB_ADDSTRING, 0, (LPARAM)"2x");
         SendMessage(g_ctl[ID_SCALECOMBO], CB_ADDSTRING, 0, (LPARAM)"4x");
         SendMessage(g_ctl[ID_SCALECOMBO], CB_SETCURSEL, 1, 0);
 
-        MakeLabel(g_panel, "pad H", 8, 294, 34, 20);
-        g_ctl[ID_PADH] = MakeEdit(g_panel, ID_PADH, 44, 292, 56, 22);
-        SetWindowText(g_ctl[ID_PADH], "0");
-        MakeLabel(g_panel, "pad V", 104, 294, 34, 20);
-        g_ctl[ID_PADV] = MakeEdit(g_panel, ID_PADV, 140, 292, 56, 22);
-        SetWindowText(g_ctl[ID_PADV], "2");
-        MakeLabel(g_panel, "line H (0=auto)", 200, 294, 90, 20);
-        g_ctl[ID_CELLH2] = MakeEdit(g_panel, ID_CELLH2, 292, 292, 56, 22);
-        SetWindowText(g_ctl[ID_CELLH2], "12");
-        g_ctl[ID_BUILD] = MakeButton(g_panel, "BUILD FONT", ID_BUILD, 8, 320, 384, 26);
-
-        MakeLabel(g_panel, "Preview text (multi-line, word wrap):", 8, 358, 250, 20);
+        g_previewLabel = MakeLabel(hw, "Preview text", 0, 0, 0, 0);
+        SendMessage(g_previewLabel, WM_SETFONT, (WPARAM)g_headingFont, TRUE);
+        g_previewScaleLabel = MakeLabel(hw, "Scale", 0, 0, 0, 0);
         g_ctl[ID_SAMPLE] = CreateWindow("EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP |
                                         ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL,
-                                        8, 380, 384, 64, g_panel, (HMENU)(INT_PTR)ID_SAMPLE, NULL, NULL);
+                                        0, 0, 0, 0, hw, (HMENU)(INT_PTR)ID_SAMPLE, NULL, NULL);
         SendMessage(g_ctl[ID_SAMPLE], WM_SETFONT, (WPARAM)g_uiFont, TRUE);
+        SendMessage(g_ctl[ID_SAMPLE], EM_SETLIMITTEXT, 511, 0);
         SetWindowText(g_ctl[ID_SAMPLE], "The quick brown fox jumps over the lazy dog\r\n0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ");
-        MakeLabel(g_panel, "Preview scale:", 8, 452, 90, 20);
-        g_ctl[ID_PREVCOMBO] = MakeCombo(g_panel, ID_PREVCOMBO, 100, 450, 80, 200, 1);
+        g_ctl[ID_PREVCOMBO] = MakeCombo(hw, ID_PREVCOMBO, 0, 0, 90, 200, 1);
         SendMessage(g_ctl[ID_PREVCOMBO], CB_ADDSTRING, 0, (LPARAM)"1x");
         SendMessage(g_ctl[ID_PREVCOMBO], CB_ADDSTRING, 0, (LPARAM)"2x");
         SendMessage(g_ctl[ID_PREVCOMBO], CB_ADDSTRING, 0, (LPARAM)"4x");
         SendMessage(g_ctl[ID_PREVCOMBO], CB_SETCURSEL, 1, 0);
 
-        fill_font_combo();
-        SetStatus("open a .chr or pick a system font and press BUILD FONT");
+        SetStatus("Open a CHR file or choose a system font and click Build font.");
         return 0;
     }
+    case WM_GETMINMAXINFO:
+        ((MINMAXINFO *)l)->ptMinTrackSize = (POINT){g_panelWidth + 410, 540};
+        return 0;
     case WM_SIZE:
         layout_children();
         update_scroll();
@@ -1132,6 +1279,9 @@ static LRESULT CALLBACK MainProc(HWND hw, UINT msg, WPARAM w, LPARAM l)
         case ID_HDRAPPLY: do_apply_header(); return 0;
         case ID_GLYPHAPPLY: do_apply_glyph(); return 0;
         case ID_BUILD: do_build(); return 0;
+        case ID_SAMPLE:
+            if (HIWORD(w) == EN_CHANGE) InvalidateRect(g_prev, NULL, FALSE);
+            return 0;
         case ID_IMGCOMBO:
             if (HIWORD(w) == CBN_SELCHANGE) {
                 g_doc.curImg = (int)SendMessage(g_ctl[ID_IMGCOMBO], CB_GETCURSEL, 0, 0);
@@ -1170,12 +1320,32 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     WNDCLASSA wc;
     MSG msg;
     HWND hw;
+    INITCOMMONCONTROLSEX icc = {sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES};
+    NONCLIENTMETRICSW metrics = {0};
+    LOGFONTW heading = {0};
+    TEXTMETRICW text = {0};
+    MONITORINFO monitor = {0};
     (void)prev; (void)cmdline;
+    InitCommonControlsEx(&icc);
     doc_init(&g_doc);
-    g_uiFont = CreateFontA(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                           DEFAULT_PITCH | FF_DONTCARE, "Calibri");
+    metrics.cbSize = sizeof(metrics);
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0))
+        g_uiFont = CreateFontIndirectW(&metrics.lfMessageFont);
+    if (!g_uiFont) g_uiFont = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                         DEFAULT_PITCH, L"Segoe UI");
     if (!g_uiFont) g_uiFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    GetObjectW(g_uiFont, sizeof(heading), &heading);
+    heading.lfWeight = FW_BOLD;
+    g_headingFont = CreateFontIndirectW(&heading);
+    HDC dc = GetDC(NULL);
+    HGDIOBJ old = SelectObject(dc, g_uiFont);
+    GetTextMetricsW(dc, &text);
+    SelectObject(dc, old);
+    ReleaseDC(NULL, dc);
+    g_line = max(16, text.tmHeight);
+    g_row = max(26, g_line + 8);
+    g_panelWidth = max(390, min(510, g_line * 19 + 30));
 
     memset(&wc, 0, sizeof(wc));
     wc.style = CS_HREDRAW | CS_VREDRAW;
@@ -1211,10 +1381,18 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     wc.lpszClassName = "ChrToolPanel";
     RegisterClassA(&wc);
 
-    hw = CreateWindowA("ChrToolMain", "CHR Font Tool - Haegemonia font atlas builder",
-                       WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1500, 900,
+    hw = CreateWindowA("ChrToolMain", "Haegemonia Font Editor",
+                       WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1440, 900,
                        NULL, NULL, inst, NULL);
     if (!hw) return 1;
+    monitor.cbSize = sizeof(monitor);
+    if (GetMonitorInfoW(MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        RECT r = monitor.rcWork;
+        int width = min(1440, r.right - r.left), height = min(900, r.bottom - r.top);
+        SetWindowPos(hw, NULL, (r.left + r.right - width) / 2, (r.top + r.bottom - height) / 2,
+                     width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    layout_children();
     ShowWindow(hw, show);
     UpdateWindow(hw);
     while (GetMessage(&msg, NULL, 0, 0) > 0) {
@@ -1222,6 +1400,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         DispatchMessage(&msg);
     }
     doc_free(&g_doc);
+    if (g_headingFont) DeleteObject(g_headingFont);
     if (g_uiFont && g_uiFont != (HFONT)GetStockObject(DEFAULT_GUI_FONT)) DeleteObject(g_uiFont);
     return (int)msg.wParam;
 }

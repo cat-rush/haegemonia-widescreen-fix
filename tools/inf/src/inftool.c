@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <locale.h>
 #include <setjmp.h>
+#include <math.h>
+#include <wchar.h>
 
 #define C_RESET  "\033[0m"
 #define C_BOLD   "\033[1m"
@@ -14,7 +16,10 @@
 #define C_CYAN   "\033[36m"
 
 static int g_vt = 0;
-static int g_interactive = 0;
+static HANDLE g_heap;
+static int g_line;
+#define MAX_INF_BYTES (64u * 1024 * 1024)
+#define MAX_DEPTH 128
 static char g_errmsg[512];
 static jmp_buf g_jmp;
 
@@ -38,111 +43,69 @@ struct Section { char *name; Item *items; int nitems; Section **subs; int nsubs;
 
 static const uint32_t MAGIC = 0xFFFFA5AD;
 
-static void die(const char *msg)
+/* One allocation lifetime per file, including a failed interactive or batch parse. */
+static _Noreturn void die(const char *msg)
 {
-    if (g_interactive)
-    {
-        strncpy(g_errmsg, msg, sizeof(g_errmsg) - 1);
-        g_errmsg[sizeof(g_errmsg) - 1] = 0;
-        longjmp(g_jmp, 1);
-    }
-    fprintf(stderr, "%serror: %s%s\n", CC(C_RED), msg, CC(C_RESET));
-    exit(1);
+    if (g_line) snprintf(g_errmsg, sizeof(g_errmsg), "line %d: %s", g_line, msg);
+    else snprintf(g_errmsg, sizeof(g_errmsg), "%s", msg);
+    longjmp(g_jmp, 1);
 }
 
 static void *xmalloc(size_t n)
 {
-    void *p = malloc(n ? n : 1);
+    void *p = HeapAlloc(g_heap, 0, n ? n : 1);
     if (!p) die("out of memory");
-    return p;
-}
-
-static char *xstrdup(const char *s)
-{
-    char *p = xmalloc(strlen(s) + 1);
-    strcpy(p, s);
     return p;
 }
 
 static void *xrealloc(void *p, size_t n)
 {
-    void *q = realloc(p, n);
+    if (!p) return xmalloc(n);
+    void *q = HeapReAlloc(g_heap, 0, p, n);
     if (!q) die("out of memory");
     return q;
 }
 
+typedef struct { unsigned char *data; size_t len, cap; } Buf;
+static void buf_put(Buf *b, const void *p, size_t n);
+static void put_text(Buf *b, const char *text) { buf_put(b, text, strlen(text)); }
+
 /* ---------------- float formatting ---------------- */
 
-static char *expand_e(const char *s)
+static void write_float(Buf *out, float f)
 {
-    const char *e = strpbrk(s, "eE");
-    if (!e) return xstrdup(s);
-    char mant[64];
-    size_t ml = e - s;
-    if (ml >= sizeof(mant)) ml = sizeof(mant) - 1;
-    memcpy(mant, s, ml);
-    mant[ml] = 0;
-    int exp = atoi(e + 1);
-    char *dot = strchr(mant, '.');
-    char digits[80];
-    int neg = 0;
-    char *src = mant;
-    if (*src == '-') { neg = 1; src++; }
-    if (*src == '+') src++;
-    char *d = digits;
-    for (char *p = src; *p; p++)
+    char buf[64];
+    for (int p = 1; p <= 9; ++p)
     {
-        if (*p == '.') continue;
-        *d++ = *p;
+        snprintf(buf, sizeof(buf), "%.*g", p, (double)f);
+        float back = strtof(buf, NULL);
+        if (memcmp(&back, &f, sizeof(f)) == 0) break;
     }
-    int nd = (int)(d - digits);
-    size_t cap = nd + (exp > 0 ? exp : -exp) + 16;
-    char *out = xmalloc(cap);
-    char *o = out;
-    if (neg) *o++ = '-';
-    if (exp >= 0)
+    char *e = strpbrk(buf, "eE");
+    if (!e) { put_text(out, buf); return; }
+    /* %g exponential notation always has one digit before the point. */
+    int point = 1 + atoi(e + 1);
+    char *digits = buf;
+    if (*digits == '-') { put_text(out, "-"); digits++; }
+    int nd = 0;
+    for (char *p = digits; p < e; ++p) if (*p != '.') digits[nd++] = *p;
+    if (point <= 0)
     {
-        memcpy(o, digits, nd);
-        o += nd;
-        for (int i = 0; i < exp; i++) *o++ = '0';
-        *o = 0;
+        put_text(out, "0.");
+        for (int i = point; i < 0; ++i) put_text(out, "0");
+        buf_put(out, digits, nd);
     }
-    else if (-exp >= nd)
+    else if (point < nd)
     {
-        *o++ = '0';
-        *o++ = '.';
-        for (int i = 0; i < -exp - nd; i++) *o++ = '0';
-        memcpy(o, digits, nd);
-        o += nd;
-        *o = 0;
+        buf_put(out, digits, point);
+        put_text(out, ".");
+        buf_put(out, digits + point, nd - point);
     }
     else
     {
-        int ip = nd + exp;
-        memcpy(o, digits, ip);
-        o += ip;
-        *o++ = '.';
-        strcpy(o, digits + ip);
+        buf_put(out, digits, nd);
+        for (int i = nd; i < point; ++i) put_text(out, "0");
     }
-    return out;
-}
-
-static char *fmt_float(float f)
-{
-    for (int p = 1; p <= 9; p++)
-    {
-        char buf[64];
-        snprintf(buf, sizeof(buf), "%.*g", p, (double)f);
-        char *plain = expand_e(buf);
-        char *end;
-        float back = strtof(plain, &end);
-        if (*end == 0 && *(uint32_t *)&back == *(uint32_t *)&f)
-            return plain;
-        free(plain);
-    }
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%.9g", (double)f);
-    return expand_e(buf);
 }
 
 /* ---------------- text output ---------------- */
@@ -171,59 +134,63 @@ static int is_safe_unquoted(const char *s)
     return 1;
 }
 
-static void write_value(FILE *w, const Value *v)
+static void write_value(Buf *w, const Value *v)
 {
     if (v->type == 0)
     {
         if (is_safe_unquoted(v->str))
-            fputs(v->str, w);
+            put_text(w, v->str);
         else
         {
-            fputc('"', w);
-            for (const char *p = v->str; *p; p++)
+            put_text(w, "\"");
+            for (const char *p = v->str; *p; )
             {
-                if (*p == '"') fputs("\\\"", w);
-                else fputc(*p, w);
+                const char *start = p;
+                while (*p == '\\') ++p;
+                buf_put(w, start, p - start);
+                /* Backslashes are literal in game paths, except next to quotes. */
+                if (!*p || *p == '"') buf_put(w, start, p - start);
+                if (!*p) break;
+                if (*p == '"') put_text(w, "\\");
+                buf_put(w, p++, 1);
             }
-            fputc('"', w);
+            put_text(w, "\"");
         }
     }
     else
     {
-        char *s = fmt_float(v->flt);
-        fputs(s, w);
-        free(s);
+        write_float(w, v->flt);
     }
 }
 
-static void write_items(FILE *w, const Item *items, int n, int depth)
+static void write_items(Buf *w, const Item *items, int n, int depth)
 {
     for (int i = 0; i < n; i++)
     {
-        for (int d = 0; d < depth; d++) fputc('\t', w);
-        fputs(items[i].key, w);
-        fputc('=', w);
+        for (int d = 0; d < depth; d++) put_text(w, "\t");
+        put_text(w, items[i].key);
+        put_text(w, "=");
         for (int j = 0; j < items[i].nvals; j++)
         {
-            if (j > 0) fputc(',', w);
+            if (j > 0) put_text(w, ",");
             write_value(w, &items[i].vals[j]);
         }
-        fputs("\r\n", w);
+        put_text(w, "\r\n");
     }
 }
 
-static void write_sections(FILE *w, Section *const *secs, int n, int depth)
+static void write_sections(Buf *w, Section *const *secs, int n, int depth)
 {
     for (int i = 0; i < n; i++)
     {
-        for (int d = 0; d < depth; d++) fputc('\t', w);
-        fprintf(w, "[%s]\r\n", secs[i]->name);
-        for (int d = 0; d < depth; d++) fputc('\t', w);
-        fputs("{\r\n", w);
+        for (int d = 0; d < depth; d++) put_text(w, "\t");
+        put_text(w, "["); put_text(w, secs[i]->name); put_text(w, "]\r\n");
+        for (int d = 0; d < depth; d++) put_text(w, "\t");
+        put_text(w, "{\r\n");
         write_items(w, secs[i]->items, secs[i]->nitems, depth + 1);
         write_sections(w, secs[i]->subs, secs[i]->nsubs, depth + 1);
-        for (int d = 0; d < depth; d++) fputc('\t', w);
-        fputs("}\r\n", w);
+        for (int d = 0; d < depth; d++) put_text(w, "\t");
+        put_text(w, "}\r\n");
     }
 }
 
@@ -233,7 +200,7 @@ typedef struct { unsigned char *buf; size_t len; size_t pos; } Bin;
 
 static void *b_alloc(Bin *b, size_t n)
 {
-    if (b->pos + n > b->len) die("truncated binary file");
+    if (n > b->len - b->pos) die("truncated binary file");
     void *p = b->buf + b->pos;
     b->pos += n;
     return p;
@@ -247,48 +214,36 @@ static float b_f32(Bin *b) { uint32_t v = b_u32(b); float f; memcpy(&f, &v, 4); 
 static char **g_strings;
 static int g_nstrings;
 
-static const char *get_str(uint16_t idx)
+static char *get_str(uint16_t idx)
 {
     if (idx >= g_nstrings) die("string index out of range");
     return g_strings[idx];
 }
 
-static void free_items(Item *items, int n)
-{
-    for (int i = 0; i < n; i++)
-    {
-        free(items[i].key);
-        for (int j = 0; j < items[i].nvals; j++)
-            if (items[i].vals[j].type == 0) free(items[i].vals[j].str);
-        free(items[i].vals);
-    }
-    free(items);
-}
-
-static void free_sections(Section **secs, int n);
-
 static Item *read_items(Bin *b, uint32_t count)
 {
-    Item *items = xmalloc((count ? count : 1) * sizeof(Item));
+    if (count > (b->len - b->pos) / 3) die("invalid item count");
+    Item *items = count ? xmalloc(count * sizeof(Item)) : NULL;
     for (uint32_t i = 0; i < count; i++)
     {
-        items[i].key = xstrdup(get_str(b_u16(b)));
+        items[i].key = get_str(b_u16(b));
         uint8_t nv = b_u8(b);
         items[i].nvals = nv;
-        items[i].vals = xmalloc((nv ? nv : 1) * sizeof(Value));
+        items[i].vals = nv ? xmalloc(nv * sizeof(Value)) : NULL;
         for (int j = 0; j < nv; j++)
         {
             uint8_t type = b_u8(b);
             items[i].vals[j].type = type;
             if (type == 0)
             {
-                items[i].vals[j].str = xstrdup(get_str(b_u16(b)));
+                items[i].vals[j].str = get_str(b_u16(b));
                 items[i].vals[j].flt = 0;
             }
             else if (type == 1)
             {
                 items[i].vals[j].str = 0;
                 items[i].vals[j].flt = b_f32(b);
+                if (!isfinite(items[i].vals[j].flt)) die("non-finite number");
             }
             else
                 die("unknown value type in binary");
@@ -297,94 +252,66 @@ static Item *read_items(Bin *b, uint32_t count)
     return items;
 }
 
-static Section **read_sections(Bin *b, uint32_t count)
+static Section **read_sections(Bin *b, uint32_t count, int depth)
 {
-    Section **secs = xmalloc((count ? count : 1) * sizeof(Section *));
+    if (!count) return NULL;
+    if (depth > MAX_DEPTH) die("section nesting limit exceeded");
+    if (count > (b->len - b->pos) / 10) die("invalid section count");
+    Section **secs = xmalloc(count * sizeof(Section *));
     for (uint32_t i = 0; i < count; i++)
     {
         Section *s = xmalloc(sizeof(Section));
         secs[i] = s;
-        s->name = xstrdup(get_str(b_u16(b)));
+        s->name = get_str(b_u16(b));
         uint32_t ni = b_u32(b);
         uint32_t ns = b_u32(b);
         s->items = read_items(b, ni);
         s->nitems = ni;
-        s->subs = read_sections(b, ns);
+        s->subs = read_sections(b, ns, depth + 1);
         s->nsubs = ns;
     }
     return secs;
 }
 
-static Section *load_binary(const char *path)
+static Section *load_binary(Buf file)
 {
-    FILE *f = fopen(path, "rb");
-    if (!f) die("cannot open file");
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    unsigned char *buf = xmalloc(sz + 1);
-    if (fread(buf, 1, sz, f) != (size_t)sz) die("read error");
-    fclose(f);
-    Bin b = { buf, (size_t)sz, 0 };
+    Bin b = { file.data, file.len, 0 };
     if (b_u32(&b) != MAGIC) die("not a binary inf (bad magic)");
     uint32_t dataSize = b_u32(&b);
     uint32_t rootItems = b_u32(&b);
     uint32_t rootSections = b_u32(&b);
-    if (dataSize + 4 > (uint32_t)sz) die("corrupt header");
-    uint32_t stringCount = *(uint32_t *)(buf + dataSize);
+    if (dataSize < b.pos || dataSize > file.len - 4) die("invalid string table offset");
+    b.len = dataSize;
+    Bin table = { file.data, file.len, dataSize };
+    uint32_t stringCount = b_u32(&table);
+    if (stringCount > 65536 || stringCount > table.len - table.pos) die("invalid string count");
     g_nstrings = stringCount;
     g_strings = xmalloc((stringCount ? stringCount : 1) * sizeof(char *));
-    size_t sp = dataSize + 4;
     for (uint32_t i = 0; i < stringCount; i++)
     {
-        if (sp >= (size_t)sz) die("string table overrun");
-        size_t end = sp;
-        while (end < (size_t)sz && buf[end]) end++;
-        char *s = xmalloc(end - sp + 1);
-        memcpy(s, buf + sp, end - sp);
-        s[end - sp] = 0;
-        g_strings[i] = s;
-        sp = end + 1;
+        unsigned char *start = table.buf + table.pos;
+        unsigned char *end = memchr(start, 0, table.len - table.pos);
+        if (!end) die("unterminated string table entry");
+        g_strings[i] = (char *)start;
+        table.pos += (size_t)(end - start) + 1;
     }
+    if (table.pos != table.len) die("extra data after string table");
     Section *root = xmalloc(sizeof(Section));
-    root->name = xstrdup("");
+    root->name = "";
     root->items = read_items(&b, rootItems);
     root->nitems = rootItems;
-    root->subs = read_sections(&b, rootSections);
+    root->subs = read_sections(&b, rootSections, 1);
     root->nsubs = rootSections;
-    for (int i = 0; i < (int)stringCount; i++) free(g_strings[i]);
-    free(g_strings);
-    free(buf);
+    if (b.pos != b.len) die("tree length does not match header");
     return root;
-}
-
-static void free_root(Section *root)
-{
-    free_items(root->items, root->nitems);
-    free_sections(root->subs, root->nsubs);
-    free(root->name);
-    free(root);
-}
-
-static void free_sections(Section **secs, int n)
-{
-    for (int i = 0; i < n; i++)
-    {
-        free(secs[i]->name);
-        free_items(secs[i]->items, secs[i]->nitems);
-        free_sections(secs[i]->subs, secs[i]->nsubs);
-        free(secs[i]);
-    }
-    free(secs);
 }
 
 /* ---------------- text parser ---------------- */
 
-typedef struct { const char *text; size_t pos; size_t len; int line; } Txt;
+typedef struct { const char *text; size_t pos; size_t len; } Txt;
 
 static int t_eof(Txt *t) { return t->pos >= t->len; }
 static char t_peek(Txt *t) { return t->text[t->pos]; }
-static char t_next(Txt *t) { return t->text[t->pos++]; }
 
 static void t_skip_ws(Txt *t)
 {
@@ -392,7 +319,7 @@ static void t_skip_ws(Txt *t)
     {
         if (t_eof(t)) return;
         char c = t_peek(t);
-        if (c == '\n') { t->line++; t->pos++; }
+        if (c == '\n') { g_line++; t->pos++; }
         else if (c == '\r' || c == ' ' || c == '\t') t->pos++;
         else if (c == ';')
         {
@@ -408,7 +335,7 @@ static char *t_token(Txt *t)
     while (!t_eof(t))
     {
         char c = t_peek(t);
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',' || c == '=' || c == '{' || c == '}' || c == ';')
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',' || c == '=' || c == '{' || c == '}' || c == ';' || c == '[' || c == '"')
             break;
         t->pos++;
     }
@@ -436,56 +363,65 @@ static char *t_section_name(Txt *t)
     return s;
 }
 
+static char *t_quoted(Txt *t)
+{
+    Buf value = {0};
+    ++t->pos;
+    while (!t_eof(t))
+    {
+        size_t start = t->pos;
+        while (!t_eof(t) && t_peek(t) != '"') {
+            if (t_peek(t) == '\n') ++g_line;
+            ++t->pos;
+        }
+        if (t_eof(t)) break;
+        size_t end = t->pos;
+        while (end > start && t->text[end - 1] == '\\') --end;
+        size_t slashes = t->pos - end;
+        buf_put(&value, t->text + start, end - start + slashes / 2);
+        ++t->pos;
+        if (!(slashes & 1)) {
+            buf_put(&value, "", 1);
+            return (char *)value.data;
+        }
+        put_text(&value, "\"");
+    }
+    die("unterminated string");
+}
+
 static Value *t_values(Txt *t, int *count)
 {
     Value *vals = 0;
     int n = 0, cap = 0;
+    while (!t_eof(t) && (t_peek(t) == ' ' || t_peek(t) == '\t')) t->pos++;
+    if (t_eof(t) || strchr("\r\n};", t_peek(t)))
     {
-        size_t save = t->pos;
-        int saveline = t->line;
-        while (!t_eof(t) && (t_peek(t) == ' ' || t_peek(t) == '\t')) t->pos++;
-        if (t_eof(t) || t_peek(t) == '\n' || t_peek(t) == '\r' || t_peek(t) == '}')
-        {
-            t->pos = save;
-            t->line = saveline;
-            *count = 0;
-            return 0;
-        }
-        t->pos = save;
+        *count = 0;
+        return NULL;
     }
     for (;;)
     {
         t_skip_ws(t);
-        if (t_eof(t)) break;
+        if (t_eof(t)) die("expected value after comma");
+        if (n == UINT8_MAX) die("a key cannot have more than 255 values");
         char c = t_peek(t);
         if (n == cap) { cap = cap ? cap * 2 : 4; vals = xrealloc(vals, cap * sizeof(Value)); }
         if (c == '"')
         {
-            t->pos++;
-            size_t start = t->pos;
-            while (!t_eof(t) && t_peek(t) != '"')
-            {
-                if (t_peek(t) == '\n') t->line++;
-                t->pos++;
-            }
-            if (t_eof(t)) die("unterminated string");
-            size_t len = t->pos - start;
             vals[n].type = 0;
-            vals[n].str = xmalloc(len + 1);
-            memcpy(vals[n].str, t->text + start, len);
-            vals[n].str[len] = 0;
+            vals[n].str = t_quoted(t);
             vals[n].flt = 0;
             n++;
-            t->pos++;
         }
         else
         {
             char *tok = t_token(t);
-            if (!*tok) { free(tok); break; }
+            if (!*tok) die("expected a value");
             char *end;
             float f = strtof(tok, &end);
             if (*end == 0 && strpbrk(tok, "0123456789") != 0)
             {
+                if (!isfinite(f)) die("number out of range");
                 vals[n].type = 1;
                 vals[n].str = 0;
                 vals[n].flt = f;
@@ -495,9 +431,7 @@ static Value *t_values(Txt *t, int *count)
                 vals[n].type = 0;
                 vals[n].str = tok;
                 vals[n].flt = 0;
-                tok = 0;
             }
-            free(tok);
             n++;
         }
         t_skip_ws(t);
@@ -508,106 +442,84 @@ static Value *t_values(Txt *t, int *count)
     return vals;
 }
 
-static Item *t_items(Txt *t, int *count)
+static Section *t_body(Txt *t, char *name, int depth)
 {
-    Item *items = 0;
-    int n = 0, cap = 0;
+    if (depth > MAX_DEPTH) die("section nesting limit exceeded");
+    Section *s = xmalloc(sizeof(*s));
+    *s = (Section){ .name = name };
+    int itemCap = 0, subCap = 0;
     for (;;)
     {
         t_skip_ws(t);
-        if (t_eof(t) || t_peek(t) == '}' || t_peek(t) == '[') break;
+        if (t_eof(t)) {
+            if (depth) die("missing '}'");
+            return s;
+        }
+        if (t_peek(t) == '}') {
+            if (!depth) die("unexpected '}'");
+            ++t->pos;
+            return s;
+        }
+        if (t_peek(t) == '[') {
+            char *sub = t_section_name(t);
+            t_skip_ws(t);
+            if (t_eof(t) || t_peek(t) != '{') die("expected '{' after section name");
+            ++t->pos;
+            if (s->nsubs == subCap) {
+                subCap = subCap ? 2 * subCap : 4;
+                s->subs = xrealloc(s->subs, subCap * sizeof(Section *));
+            }
+            s->subs[s->nsubs++] = t_body(t, sub, depth + 1);
+            continue;
+        }
+        if (t_peek(t) == '#') die("preprocessor directives are not supported");
         char *key = t_token(t);
-        if (!*key) { free(key); break; }
-        t_skip_ws(t);
+        if (!*key) die("expected a key or section");
+        while (!t_eof(t) && (t_peek(t) == ' ' || t_peek(t) == '\t')) ++t->pos;
         if (t_eof(t) || t_peek(t) != '=') die("expected '=' after key");
         t->pos++;
-        if (n == cap) { cap = cap ? cap * 2 : 8; items = xrealloc(items, cap * sizeof(Item)); }
-        items[n].key = key;
-        items[n].vals = t_values(t, &items[n].nvals);
-        if (items[n].nvals == 0)
-        {
-            items[n].vals = xmalloc(sizeof(Value));
-            items[n].vals[0].type = 0;
-            items[n].vals[0].str = xstrdup("");
-            items[n].vals[0].flt = 0;
-            items[n].nvals = 1;
+        if (s->nitems == itemCap) {
+            itemCap = itemCap ? 2 * itemCap : 4;
+            s->items = xrealloc(s->items, itemCap * sizeof(Item));
         }
-        n++;
+        Item *item = &s->items[s->nitems++];
+        item->key = key;
+        item->vals = t_values(t, &item->nvals);
     }
-    *count = n;
-    return items;
 }
 
-static Section **t_sections(Txt *t, int *count)
+static Section *load_text(Buf file)
 {
-    Section **secs = 0;
-    int n = 0, cap = 0;
-    for (;;)
-    {
-        t_skip_ws(t);
-        if (t_eof(t) || t_peek(t) == '}') break;
-        char *name = t_section_name(t);
-        t_skip_ws(t);
-        if (t_eof(t) || t_peek(t) != '{') die("expected '{' after section name");
-        t->pos++;
-        if (n == cap) { cap = cap ? cap * 2 : 8; secs = xrealloc(secs, cap * sizeof(Section *)); }
-        Section *s = xmalloc(sizeof(Section));
-        secs[n] = s;
-        s->name = name;
-        s->items = t_items(t, &s->nitems);
-        s->subs = t_sections(t, &s->nsubs);
-        t_skip_ws(t);
-        if (t_eof(t) || t_peek(t) != '}') die("missing '}'");
-        t->pos++;
-        n++;
-    }
-    *count = n;
-    return secs;
-}
-
-static Section *load_text(const char *path)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f) die("cannot open file");
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *buf = xmalloc(sz + 1);
-    if (fread(buf, 1, sz, f) != (size_t)sz) die("read error");
-    fclose(f);
-    buf[sz] = 0;
-    Txt t = { buf, 0, (size_t)sz, 1 };
-    Section *root = xmalloc(sizeof(Section));
-    root->name = xstrdup("");
-    root->items = t_items(&t, &root->nitems);
-    root->subs = t_sections(&t, &root->nsubs);
-    t_skip_ws(&t);
-    if (!t_eof(&t)) die("unexpected trailing content");
-    free(buf);
+    if (file.len && memchr(file.data, 0, file.len)) die("NUL in text; use a plain text INF");
+    Txt t = { (const char *)file.data, 0, file.len };
+    if (file.len >= 3 && !memcmp(file.data, "\xef\xbb\xbf", 3)) t.pos = 3;
+    g_line = 1;
+    Section *root = t_body(&t, "", 0);
+    g_line = 0;
     return root;
 }
 
 /* ---------------- binary writer ---------------- */
 
-typedef struct { char **list; int n, cap; } StrTab;
+typedef struct { const char **list; int n, cap; } StrTab;
 
 static uint16_t st_get(StrTab *st, const char *s)
 {
     for (int i = 0; i < st->n; i++)
         if (strcmp(st->list[i], s) == 0) return (uint16_t)i;
-    if (st->n >= 65535) die("too many strings");
+    if (st->n >= 65536) die("too many strings");
     if (st->n == st->cap) { st->cap = st->cap ? st->cap * 2 : 64; st->list = xrealloc(st->list, st->cap * sizeof(char *)); }
-    st->list[st->n++] = xstrdup(s);
+    st->list[st->n++] = s;
     return (uint16_t)(st->n - 1);
 }
 
-typedef struct { unsigned char *data; size_t len, cap; } Buf;
-
 static void buf_put(Buf *b, const void *p, size_t n)
 {
+    if (!n) return;
+    if (n > MAX_INF_BYTES - b->len) die("output exceeds 64 MiB");
     if (b->len + n > b->cap)
     {
-        b->cap = (b->len + n) * 2 + 64;
+        b->cap = min(MAX_INF_BYTES, (b->len + n) * 2 + 64);
         b->data = xrealloc(b->data, b->cap);
     }
     memcpy(b->data + b->len, p, n);
@@ -663,44 +575,60 @@ static Buf save_binary(Section *root)
     for (int i = 0; i < st.n; i++)
     {
         buf_put(&b, st.list[i], strlen(st.list[i]) + 1);
-        free(st.list[i]);
     }
-    free(st.list);
     memcpy(b.data + 4, &dataSize, 4);
     return b;
 }
 
 /* ---------------- commands ---------------- */
 
-static void cmd_decode(const wchar_t *inp, const wchar_t *outp)
+static Buf read_file(const wchar_t *path)
 {
-    char mb[4096];
-    wcstombs(mb, inp, sizeof(mb));
-    Section *root = load_binary(mb);
-    const wchar_t *o = outp ? outp : inp;
-    FILE *f = _wfopen(o, L"wb");
-    if (!f) die("cannot open output");
-    write_items(f, root->items, root->nitems, 0);
-    write_sections(f, root->subs, root->nsubs, 0);
-    fclose(f);
-    printf("%sdecoded%s %ls\n", CC(C_GREEN), CC(C_RESET), o);
-    free_root(root);
+    FILE *f = _wfopen(path, L"rb");
+    if (!f) die("cannot open input");
+    long len = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+    if (len < 0 || len > (long)MAX_INF_BYTES || fseek(f, 0, SEEK_SET)) {
+        fclose(f);
+        die("unreadable file or larger than 64 MiB");
+    }
+    Buf file = { HeapAlloc(g_heap, 0, (size_t)len + 1), (size_t)len, (size_t)len + 1 };
+    if (!file.data) { fclose(f); die("out of memory"); }
+    size_t rd = fread(file.data, 1, file.len, f);
+    if (fclose(f) || rd != file.len) die("read error");
+    return file;
 }
 
-static void cmd_encode(const wchar_t *inp, const wchar_t *outp)
+static void replace_file(const wchar_t *path, Buf output)
 {
-    char mb[4096];
-    wcstombs(mb, inp, sizeof(mb));
-    Section *root = load_text(mb);
-    Buf b = save_binary(root);
-    const wchar_t *o = outp ? outp : inp;
-    FILE *f = _wfopen(o, L"wb");
-    if (!f) die("cannot open output");
-    fwrite(b.data, 1, b.len, f);
-    fclose(f);
-    printf("%sencoded%s %ls (%zu bytes)\n", CC(C_GREEN), CC(C_RESET), o, b.len);
-    free(b.data);
-    free_root(root);
+    wchar_t full[32768], tmp[32768], *name;
+    DWORD n = GetFullPathNameW(path, _countof(full), full, &name);
+    if (!n || n >= _countof(full) || !name || name - full > 32700) die("invalid output path");
+    size_t prefix = name - full;
+    wmemcpy(tmp, full, prefix);
+    swprintf(tmp + prefix, _countof(tmp) - prefix, L"~inf-%lu-%llu.tmp", GetCurrentProcessId(), GetTickCount64());
+    HANDLE file = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) die("cannot create temporary output in destination directory");
+    DWORD written = 0;
+    BOOL ok = (!output.len || WriteFile(file, output.data, (DWORD)output.len, &written, NULL)) &&
+              written == output.len && FlushFileBuffers(file);
+    if (!CloseHandle(file)) ok = FALSE;
+    if (!ok || !MoveFileExW(tmp, full, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp);
+        die("cannot write or replace output; check permissions and file locks");
+    }
+}
+
+static Buf save_text(Section *root)
+{
+    Buf out = {0};
+    write_items(&out, root->items, root->nitems, 0);
+    write_sections(&out, root->subs, root->nsubs, 0);
+    return out;
+}
+
+static int equal(Buf a, Buf b)
+{
+    return a.len == b.len && (!a.len || memcmp(a.data, b.data, a.len) == 0);
 }
 
 static void count_tree(Section *s, int *items, int *secs)
@@ -713,23 +641,18 @@ static void count_tree(Section *s, int *items, int *secs)
     }
 }
 
-static void cmd_check(const wchar_t *inp)
+static void print_path(FILE *stream, const wchar_t *path)
 {
-    char mb[4096];
-    wcstombs(mb, inp, sizeof(mb));
-    FILE *f = fopen(mb, "rb");
-    if (!f) die("cannot open file");
-    unsigned char head[4];
-    size_t rd = fread(head, 1, 4, f);
-    fclose(f);
-    if (rd < 4) die("file too small");
-    uint32_t magic;
-    memcpy(&magic, head, 4);
-    Section *root = magic == MAGIC ? load_binary(mb) : load_text(mb);
-    int items = 0, secs = 0;
-    count_tree(root, &items, &secs);
-    printf("%s  sections=%d items=%d\n", magic == MAGIC ? "binary" : "text", secs, items);
-    free_root(root);
+    HANDLE h = GetStdHandle(stream == stdout ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+    DWORD mode, written;
+    fflush(stream);
+    if (GetConsoleMode(h, &mode)) WriteConsoleW(h, path, (DWORD)wcslen(path), &written, NULL);
+    else {
+        int size = WideCharToMultiByte(CP_UTF8, 0, path, -1, NULL, 0, NULL, NULL);
+        char *s = malloc(size);
+        if (s && WideCharToMultiByte(CP_UTF8, 0, path, -1, s, size, NULL, NULL)) fputs(s, stream);
+        free(s);
+    }
 }
 
 static int has_inf_ext(const wchar_t *name)
@@ -741,88 +664,174 @@ static int has_inf_ext(const wchar_t *name)
            (name[n - 1] == L'f' || name[n - 1] == L'F');
 }
 
-static int cmd_decode_file(const wchar_t *inp, const wchar_t *outp)
+/* Windows console drops deliver Unicode paths; redirected commands use UTF-8. */
+static int input_line(wchar_t *line, int capacity)
 {
-    FILE *hdr = _wfopen(inp, L"rb");
-    if (!hdr) die("cannot open input");
-    unsigned char head[4];
-    size_t rd = fread(head, 1, 4, hdr);
-    fclose(hdr);
-    if (rd < 4) return 0;
-    uint32_t magic;
-    memcpy(&magic, head, 4);
-    if (magic != MAGIC) return 0;
-    char mb[4096];
-    wcstombs(mb, inp, sizeof(mb));
-    Section *root = load_binary(mb);
-    FILE *f = _wfopen(outp, L"wb");
-    if (!f) die("cannot open output");
-    write_items(f, root->items, root->nitems, 0);
-    write_sections(f, root->subs, root->nsubs, 0);
-    fclose(f);
-    free_root(root);
+    HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode, count;
+    if (GetConsoleMode(h, &mode)) {
+        if (!ReadConsoleW(h, line, capacity - 1, &count, NULL) || !count) return 0;
+        line[count] = 0;
+        if (!wcschr(line, L'\n') && !wcschr(line, L'\r')) {
+            while (ReadConsoleW(h, line, capacity - 1, &count, NULL) && count) {
+                line[count] = 0;
+                if (wcschr(line, L'\n') || wcschr(line, L'\r')) break;
+            }
+            return -1;
+        }
+    } else {
+        char bytes[16384];
+        if (!fgets(bytes, sizeof(bytes), stdin)) return 0;
+        if (!strchr(bytes, '\n') && !feof(stdin)) {
+            int ch;
+            while ((ch = getchar()) != EOF && ch != '\n') {}
+            return -1;
+        }
+        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes, -1, line, capacity)) return -1;
+    }
+    line[wcscspn(line, L"\r\n")] = 0;
     return 1;
+}
+
+enum Operation { DECODE, ENCODE, CHECK, ROUNDTRIP, BATCH, DROP };
+
+static int convert(enum Operation mode, const wchar_t *inp, const wchar_t *outp)
+{
+    Buf file = read_file(inp);
+    int binary = file.len >= 4 && !memcmp(file.data, &MAGIC, 4);
+    if (mode == BATCH && !binary) return 0;
+    if (!binary && (mode == DECODE || mode == ROUNDTRIP)) die("expected a binary INF");
+    if (binary && mode == ENCODE) die("file is already binary");
+    Section *root = binary ? load_binary(file) : load_text(file);
+    if (mode == CHECK || mode == DROP) {
+        int items = 0, secs = 0;
+        count_tree(root, &items, &secs);
+        printf("%s  sections=%d items=%d\n", binary ? "binary" : "text", secs, items);
+        if (mode == CHECK) return 1;
+        printf("%s this file in place%s? [y/N] ", binary ? "Decode" : "Encode",
+               binary ? "" : " (text comments and formatting will be lost)");
+        fflush(stdout);
+        wchar_t answer[32];
+        if (input_line(answer, _countof(answer)) != 1) return 0;
+        if (_wcsicmp(answer, L"y") && _wcsicmp(answer, L"yes")) { puts("Unchanged."); return 0; }
+        if (!equal(file, read_file(inp))) die("file changed while waiting for confirmation");
+    }
+    Buf output;
+    if (binary) {
+        output = save_text(root);
+        /* Compare canonical binaries so a different table order cannot hide data loss. */
+        Buf back = save_binary(load_text(output));
+        if (!equal(save_binary(root), back)) die("conversion would change INF data");
+        if (mode == ROUNDTRIP) {
+            int same = equal(file, back);
+            printf("%s  orig=%zu re-encoded=%zu\n", same ? "IDENTICAL" : "DIFF", file.len, back.len);
+            return same ? 1 : -1;
+        }
+    } else {
+        output = save_binary(root);
+        if (!equal(save_binary(load_binary(output)), output)) die("binary verification failed");
+    }
+    replace_file(outp, output);
+    if (mode != BATCH) {
+        printf("%s%s%s ", CC(C_GREEN), binary ? "decoded" : "encoded", CC(C_RESET));
+        print_path(stdout, outp);
+        printf(" (%zu bytes)\n", output.len);
+    }
+    return 1;
+}
+
+static int process_file(enum Operation mode, const wchar_t *in, const wchar_t *out)
+{
+    g_line = 0;
+    g_heap = HeapCreate(0, 0, 0);
+    if (!g_heap) { fprintf(stderr, "cannot create working heap\n"); return -1; }
+    int result;
+    if (setjmp(g_jmp) == 0) result = convert(mode, in, out ? out : in);
+    else {
+        fprintf(stderr, "%serror: %s%s: ", CC(C_RED), g_errmsg, CC(C_RESET));
+        print_path(stderr, in);
+        fputc('\n', stderr);
+        result = -1;
+    }
+    HeapDestroy(g_heap);
+    return result;
+}
+
+static int ensure_directory(const wchar_t *path)
+{
+    if (CreateDirectoryW(path, NULL)) return 1;
+    DWORD attrs = GetFileAttributesW(path);
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT);
 }
 
 static void cmd_decodeall_rec(const wchar_t *indir, const wchar_t *outdir, int *ok, int *fail, int *skip)
 {
     wchar_t pattern[MAX_PATH * 2];
-    _snwprintf(pattern, _countof(pattern), L"%ls\\*", indir);
+    if (wcslen(indir) + 3 > _countof(pattern)) { ++*fail; return; }
+    swprintf(pattern, _countof(pattern), L"%ls\\*", indir);
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
+    if (h == INVALID_HANDLE_VALUE) {
+        if (GetLastError() != ERROR_FILE_NOT_FOUND) ++*fail;
+        return;
+    }
     do
     {
         if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0)
             continue;
         wchar_t inpath[MAX_PATH * 2], outpath[MAX_PATH * 2];
-        _snwprintf(inpath, _countof(inpath), L"%ls\\%ls", indir, fd.cFileName);
-        _snwprintf(outpath, _countof(outpath), L"%ls\\%ls", outdir, fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) { ++*skip; continue; }
+        if (max(wcslen(indir), wcslen(outdir)) + wcslen(fd.cFileName) + 2 > _countof(inpath)) {
+            ++*fail;
+            continue;
+        }
+        swprintf(inpath, _countof(inpath), L"%ls\\%ls", indir, fd.cFileName);
+        swprintf(outpath, _countof(outpath), L"%ls\\%ls", outdir, fd.cFileName);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
         {
-            CreateDirectoryW(outpath, 0);
+            if (!ensure_directory(outpath)) { ++*fail; continue; }
             cmd_decodeall_rec(inpath, outpath, ok, fail, skip);
         }
         else if (has_inf_ext(fd.cFileName))
         {
-            int r = cmd_decode_file(inpath, outpath);
+            int r = process_file(BATCH, inpath, outpath);
             if (r == 1) (*ok)++;
             else if (r == 0) (*skip)++;
             else (*fail)++;
         }
     } while (FindNextFileW(h, &fd));
+    if (GetLastError() != ERROR_NO_MORE_FILES) ++*fail;
     FindClose(h);
 }
 
-static void cmd_decodeall(const wchar_t *indir, const wchar_t *outdir)
+static int contains_dir(const wchar_t *parent, const wchar_t *path)
 {
-    CreateDirectoryW(outdir, 0);
-    int ok = 0, fail = 0, skip = 0;
-    cmd_decodeall_rec(indir, outdir, &ok, &fail, &skip);
-    printf("%sdecoded%s %d files", CC(C_GREEN), CC(C_RESET), ok);
-    if (skip) printf(", %d skipped (not binary)", skip);
-    if (fail) printf(", %d failed", fail);
-    printf("\n");
+    size_t n = wcslen(parent);
+    while (n && parent[n-1] == L'\\') --n;
+    return !_wcsnicmp(parent, path, n) && (!path[n] || path[n] == L'\\');
 }
 
-static void cmd_roundtrip(const wchar_t *inp)
+static int cmd_decodeall(const wchar_t *indir, const wchar_t *outdir)
 {
-    char mb[4096];
-    wcstombs(mb, inp, sizeof(mb));
-    Section *root = load_binary(mb);
-    Buf b = save_binary(root);
-    FILE *f = fopen(mb, "rb");
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    unsigned char *orig = xmalloc(sz);
-    fread(orig, 1, sz, f);
-    fclose(f);
-    int same = (sz == (long)b.len) && memcmp(orig, b.data, sz) == 0;
-    printf("%s  orig=%ld re-encoded=%zu\n", same ? "IDENTICAL" : "DIFF", sz, b.len);
-    free(orig);
-    free(b.data);
-    free_root(root);
+    wchar_t in[MAX_PATH * 2], out[MAX_PATH * 2];
+    DWORD ni = GetFullPathNameW(indir, _countof(in), in, NULL);
+    DWORD no = GetFullPathNameW(outdir, _countof(out), out, NULL);
+    if (!ni || ni >= _countof(in) || !no || no >= _countof(out) || contains_dir(in, out) || contains_dir(out, in)) {
+        fprintf(stderr, "decodeall requires separate, non-overlapping directories\n");
+        return 1;
+    }
+    DWORD attrs = GetFileAttributesW(in);
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) || !ensure_directory(out)) {
+        fprintf(stderr, "cannot open input directory or create output directory\n");
+        return 1;
+    }
+    int ok = 0, fail = 0, skip = 0;
+    cmd_decodeall_rec(in, out, &ok, &fail, &skip);
+    printf("%sdecoded%s %d files", CC(C_GREEN), CC(C_RESET), ok);
+    if (skip) printf(", %d skipped (not binary or a link)", skip);
+    if (fail) printf(", %d failed", fail);
+    printf("\n");
+    return fail != 0;
 }
 
 static void banner(void)
@@ -833,6 +842,9 @@ static void banner(void)
 
 static void usage(void)
 {
+    printf("%sDrag and drop:%s Drop one .inf file onto inftool.exe or into the inf> prompt.\n", CC(C_YELLOW), CC(C_RESET));
+    puts("  InfTool detects text or binary and asks before converting in place.");
+    puts("  To inspect only, type check and a space, drag in the file, then press Enter.\n");
     printf("%scommands:%s\n", CC(C_BOLD), CC(C_RESET));
     printf("  %sdecode%s     <file.inf> [out.inf]   binary -> text (in place if no out)\n", CC(C_GREEN), CC(C_RESET));
     printf("  %sencode%s     <file.inf> [out.inf]   text -> binary (in place if no out)\n", CC(C_GREEN), CC(C_RESET));
@@ -857,7 +869,8 @@ static int tokenize(wchar_t *line, wchar_t **toks, int maxtoks)
             p++;
             wchar_t *start = p;
             while (*p && *p != L'"' && *p != L'\n') p++;
-            if (*p) *p++ = 0;
+            if (*p != L'"') return -1;
+            *p++ = 0;
             toks[n++] = start;
         }
         else
@@ -868,56 +881,43 @@ static int tokenize(wchar_t *line, wchar_t **toks, int maxtoks)
             toks[n++] = start;
         }
     }
-    return n;
+    return n == maxtoks ? -1 : n;
 }
 
-static void run_command(const wchar_t *cmd, int n, wchar_t **args)
+static int run_command(const wchar_t *cmd, int n, wchar_t **args)
 {
-    if (wcscmp(cmd, L"decode") == 0)
-    {
-        if (n < 1) die("usage: decode <file.inf> [out.inf]");
-        cmd_decode(args[0], n >= 2 ? args[1] : 0);
+    if (has_inf_ext(cmd)) {
+        if (n) { fprintf(stderr, "Drop one INF file at a time.\n"); return 1; }
+        print_path(stdout, cmd); putchar('\n');
+        return process_file(DROP, cmd, NULL) < 0;
     }
-    else if (wcscmp(cmd, L"encode") == 0)
-    {
-        if (n < 1) die("usage: encode <file.inf> [out.inf]");
-        cmd_encode(args[0], n >= 2 ? args[1] : 0);
-    }
-    else if (wcscmp(cmd, L"check") == 0)
-    {
-        if (n < 1) die("usage: check <file.inf>");
-        cmd_check(args[0]);
-    }
-    else if (wcscmp(cmd, L"decodeall") == 0)
-    {
-        if (n < 2) die("usage: decodeall <indir> <outdir>");
-        cmd_decodeall(args[0], args[1]);
-    }
-    else if (wcscmp(cmd, L"roundtrip") == 0)
-    {
-        if (n < 1) die("usage: roundtrip <file.inf>");
-        cmd_roundtrip(args[0]);
-    }
-    else
-        die("unknown command, type 'help' for the command list");
+    if (n == 2 && !_wcsicmp(cmd, L"decodeall")) return cmd_decodeall(args[0], args[1]);
+    if (n == 1 && !_wcsicmp(cmd, L"check")) return process_file(CHECK, args[0], NULL) < 0;
+    if (n == 1 && !_wcsicmp(cmd, L"roundtrip")) return process_file(ROUNDTRIP, args[0], NULL) < 0;
+    if ((n == 1 || n == 2) && (!_wcsicmp(cmd, L"decode") || !_wcsicmp(cmd, L"encode")))
+        return process_file(!_wcsicmp(cmd, L"decode") ? DECODE : ENCODE, args[0], n == 2 ? args[1] : NULL) < 0;
+    fprintf(stderr, "invalid command or argument count; type 'help' for usage\n");
+    return 1;
 }
 
 static void interactive(void)
 {
-    g_interactive = 1;
     printf("%stype a command, or 'exit' to quit\n\n%s", CC(C_YELLOW), CC(C_RESET));
     for (;;)
     {
         printf("%sinf> %s", CC(C_CYAN), CC(C_RESET));
         fflush(stdout);
         wchar_t line[4096];
-        if (!fgetws(line, 4096, stdin))
-        {
-            printf("\n");
-            break;
-        }
+        int read = input_line(line, _countof(line));
+        if (!read) { putchar('\n'); break; }
+        if (read < 0) { puts("Command too long or invalid UTF-8."); continue; }
         wchar_t *toks[32];
+        if (has_inf_ext(line) && GetFileAttributesW(line) != INVALID_FILE_ATTRIBUTES) {
+            run_command(line, 0, NULL);
+            continue;
+        }
         int n = tokenize(line, toks, 32);
+        if (n < 0) { puts("Unclosed quote or too many arguments."); continue; }
         if (n == 0) continue;
         if (wcscmp(toks[0], L"exit") == 0 || wcscmp(toks[0], L"quit") == 0) break;
         if (wcscmp(toks[0], L"help") == 0 || wcscmp(toks[0], L"?") == 0)
@@ -925,10 +925,7 @@ static void interactive(void)
             usage();
             continue;
         }
-        if (setjmp(g_jmp) == 0)
-            run_command(toks[0], n - 1, toks + 1);
-        else
-            printf("%serror: %s\n%s", CC(C_RED), g_errmsg, CC(C_RESET));
+        run_command(toks[0], n - 1, toks + 1);
         printf("\n");
     }
     printf("bye\n");
@@ -951,6 +948,14 @@ int wmain(int argc, wchar_t **argv)
         usage();
         return 0;
     }
-    run_command(argv[1], argc - 2, argv + 2);
-    return 0;
+    int dropped = has_inf_ext(argv[1]);
+    if (dropped) banner();
+    int result = run_command(argv[1], argc - 2, argv + 2);
+    DWORD pids[2];
+    if (dropped && GetConsoleProcessList(pids, 2) == 1) {
+        printf("Press Enter to close..."); fflush(stdout);
+        wchar_t line[32];
+        input_line(line, _countof(line));
+    }
+    return result;
 }

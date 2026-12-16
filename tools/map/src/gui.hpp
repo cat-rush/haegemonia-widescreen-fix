@@ -12,16 +12,19 @@ struct Ent {
     Sec* sec = nullptr;
     std::string id, base, owner, name;
     float x = 0, y = 0, z = 0, sc = 1;
+    double diameter = 0;
+    double ringInnerPx = 0, labelExtentPx = 0;
 };
 
 struct Row {
-    HWND lbl = nullptr;
+    HWND lbl = nullptr, aux = nullptr;
     HWND ed = nullptr;
     HWND del = nullptr;
     Key* k = nullptr;
     Sec* owner = nullptr;
     std::string disp;
     std::string fname;
+    std::string displayed;
 };
 
 struct TRef {
@@ -35,7 +38,7 @@ struct App {
     HWND cboSys = nullptr, lblInfo = nullptr, chkSysOnly = nullptr;
     HWND hBarLine = nullptr, hSep1 = nullptr, hSep2 = nullptr;
     HWND hBtnPlanet = nullptr, hBtnSun = nullptr, hBtnAst = nullptr, hBtnWreck = nullptr, hBtnJump = nullptr;
-    HWND hBtnRoute = nullptr, hBtnEmpire = nullptr, hBtnValidate = nullptr, hBtnJumpSpots = nullptr;
+    HWND hBtnRoute = nullptr, hBtnEmpire = nullptr, hBtnValidate = nullptr;
     bool sysOnlyView = false;
     bool clickCreate = false;
     double clickX = 0, clickY = 0;
@@ -48,11 +51,13 @@ struct App {
     Sec* clipboard = nullptr;
     float zoom = 0.02f;
     float panX = 0, panY = 0;
+    bool rotateCW = false;
     int drag = 0;
+    int scrollY = 0;
     bool dragMoved = false;
     POINT last = { 0, 0 };
     bool dirty = false, updating = false, noUndo = false, liveDirty = false, baseChanged = false;
-    std::string filePath;
+    std::string filePath, sourceDir;
     std::vector<std::string> undo, redo;
     std::vector<Row> rows;
     std::map<HTREEITEM, TRef> t2o;
@@ -63,7 +68,7 @@ struct App {
     void newDoc();
     bool load(const std::string& p);
     bool save(const std::string& p);
-    void deploy();
+    void deploy(bool sharedText = false, const std::string& exportParent = "");
     void rebuildTree();
     void rebuildSysCombo();
     void rebuildInspector();
@@ -73,7 +78,7 @@ struct App {
     void pushUndo();
     void doUndo(bool redo);
     void flushRows(bool recordUndo);
-    void syncRows();
+    void syncRows(const char* field = "Pos");
     void updateLabel(Sec* s);
     void updateStatus();
     void setDirty();
@@ -82,6 +87,7 @@ struct App {
     void addEntityAt(const std::string& base, double wx, double wy);
     void addEmpire();
     void addJumpRoute();
+    void connectSystems(Sec* from, Sec* to);
     void deleteNode(Sec* e);
     void copySel();
     void pasteSel();

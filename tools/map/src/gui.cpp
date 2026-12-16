@@ -1,6 +1,9 @@
 #include "gui.hpp"
 #include "validate.hpp"
 #include <commdlg.h>
+#include <objidl.h>
+#include <shlobj.h>
+#include <gdiplus.h>
 #include <windowsx.h>
 #include <functional>
 #include <algorithm>
@@ -10,11 +13,22 @@
 #include <cstdio>
 #include <cstring>
 #include <set>
+#include <memory>
+#include <random>
+#include <numeric>
+#include <stdexcept>
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "comdlg32.lib")
 
 namespace hmap {
+
+struct DrawingSession {
+    ULONG_PTR token = 0;
+    DrawingSession() { Gdiplus::GdiplusStartupInput i; Gdiplus::GdiplusStartup(&token,&i,nullptr); }
+    ~DrawingSession() { if (token) Gdiplus::GdiplusShutdown(token); }
+};
+static void initDrawing() { static DrawingSession session; }
 
 static App* g_app = nullptr;
 static WNDPROC g_oldTreeProc = nullptr;
@@ -29,16 +43,17 @@ static bool testMode() {
 }
 
 enum {
-    IDC_TREE = 100, IDC_CANVAS, IDC_STATUS, IDC_SYSTEMCOMBO, IDC_INFO, IDC_SYSVIEWCHK,
+    IDC_TREE = 100, IDC_CANVAS, IDC_STATUS, IDC_SYSTEMCOMBO, IDC_INFO, IDC_SYSVIEWCHK, IDC_ROTATE_VIEW,
+    IDC_SYSTEM_LABEL,
     ID_TOOL_NEW = 200, ID_TOOL_OPEN, ID_TOOL_SAVE, ID_TOOL_UNDO, ID_TOOL_REDO, ID_TOOL_DEL,
     ID_TOOL_PLANET, ID_TOOL_SUN, ID_TOOL_AST, ID_TOOL_WRECK, ID_TOOL_JUMP, ID_TOOL_ROUTE, ID_TOOL_EMPIRE, ID_TOOL_DEPLOY,
     IDM_NEW = 1000, IDM_OPEN, IDM_SAVE, IDM_SAVEAS, IDM_DEPLOY, IDM_EXIT,
     IDM_UNDO, IDM_REDO, IDM_DEL, IDM_COPY, IDM_PASTE,
     IDM_ADD_PLANET, IDM_ADD_SUN, IDM_ADD_AST, IDM_ADD_WRECK, IDM_ADD_JUMP, IDM_ADD_ROUTE, IDM_ADD_EMPIRE,
     IDM_VALIDATE, IDM_ABOUT,
-    IDM_JUMP_SPOTS = 1040,
+    IDM_SETTINGS = 1041, IDM_SYSTEMS, IDM_GALAXY, IDM_BALANCE, IDM_DRAFT, IDM_PORTABLE, IDM_LOCALIZED,
     IDM_T_EXPAND = 1100, IDM_T_COLLAPSE, IDM_T_EXPANDALL, IDM_T_COLLAPSEALL, IDM_T_DEL,
-    IDB_ROWDEL = 5000,
+    IDB_ROWDEL = 5000, IDB_ROWAUX = 6000,
 };
 
 std::string App::w2u(const std::wstring& w) {
@@ -77,15 +92,8 @@ static std::string trim(const std::string& s) {
     return s.substr(a, b - a);
 }
 
-static std::string lower(const std::string& s) {
-    std::string o = s;
-    for (auto& c : o) c = (char)tolower((unsigned char)c);
-    return o;
-}
-
 static std::string shortSys(const std::string& n) {
-    size_t sp = n.find(" system");
-    return sp == std::string::npos ? n : n.substr(0, sp);
+    return n.size() >= 7 && lower(n.substr(n.size()-7)) == " system" ? n.substr(0,n.size()-7) : n;
 }
 
 static std::string fmtN(double v) {
@@ -119,7 +127,15 @@ static COLORREF routeColor(const std::string& dest) {
     return hsv((double)(h % 360), 0.75, 0.9);
 }
 
+static bool rgbValue(const std::string&,COLORREF&);
+static void chooseRGB(HWND,HWND);
 static COLORREF ownerColor(const std::string& o) {
+    if (g_app && g_app->doc && !o.empty() && lower(o)!="none") {
+        auto* defs=g_app->doc->root->sub("Empires");
+        auto* e=defs?defs->sub(o):nullptr;
+        COLORREF c;
+        if (e && rgbValue(joinComma(e->vals("Color")),c)) return c;
+    }
     if (o == "Empire1") return RGB(225, 90, 70);
     if (o == "Empire2") return RGB(90, 195, 90);
     if (o == "Empire3") return RGB(95, 115, 225);
@@ -130,14 +146,27 @@ static COLORREF ownerColor(const std::string& o) {
     return hsv((double)(std::hash<std::string>{}(o) % 360), 0.7, 0.85);
 }
 
+static bool isShipBase(const std::string& b);
+
+static bool unitMarker(const std::string& b) {
+    return isShipBase(b) || b=="Hero" || b=="DarzokHq";
+}
+
+static bool asteroidBase(const std::string& b) {
+    return b.rfind("Asteroida",0)==0 || b.rfind("MineableAsteroid",0)==0 ||
+           b=="Storyasteroid" || b=="Storyasteroid2" || b=="StoryAsteroidSmall" ||
+           b=="Storycomet" || b=="Storycomet2";
+}
+
 static int glyphR(const std::string& base) {
     if (base.find("Sun") != std::string::npos) return 13;
     if (base == "Planet") return 9;
     if (base == "PlanetMoon") return 5;
     if (base == "JumpNode") return 8;
     if (base.rfind("MicroAsteroids", 0) == 0) return 11;
-    if (base.rfind("MineableAsteroid", 0) == 0) return 6;
-    if (base.rfind("Asteroida", 0) == 0) return 4;
+    if (base.rfind("MineableAsteroid", 0) == 0) return 7;
+    if (asteroidBase(base)) return 5;
+    if (unitMarker(base)) return 8;
     if (base.rfind("Wreck", 0) == 0) return 6;
     if (base.rfind("Background", 0) == 0 || base == "HyperSpaceBack") return 0;
     if (base.rfind("Ring_", 0) == 0 || base == "SaturnRing" || base.rfind("Cloud", 0) == 0 || base == "Nebulae") return 14;
@@ -161,16 +190,23 @@ static std::string readFile(const std::string& path) {
 }
 
 static bool writeFile(const std::string& path, const std::string& content) {
-    std::wstring w = App::u2w(path);
-    FILE* f = _wfopen(w.c_str(), L"wb");
-    if (!f) return false;
-    bool ok = fwrite(content.data(), 1, content.size(), f) == content.size();
-    fclose(f);
+    // Never truncate a working map or language table before the new bytes are complete.
+    wchar_t full[MAX_PATH], temp[MAX_PATH], *leaf = nullptr;
+    DWORD n = GetFullPathNameW(App::u2w(path).c_str(), MAX_PATH, full, &leaf);
+    if (!n || n >= MAX_PATH || !leaf) return false;
+    std::wstring dir(full, leaf);
+    if (!GetTempFileNameW(dir.c_str(), L"hme", 0, temp)) return false;
+    FILE* f = _wfopen(temp, L"wb");
+    bool ok = f && fwrite(content.data(), 1, content.size(), f) == content.size();
+    if (f && fclose(f)) ok = false;
+    if (ok) ok = MoveFileExW(temp, full, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (!ok) DeleteFileW(temp);
     return ok;
 }
 
 static bool fileExists(const std::string& p) {
-    return GetFileAttributesW(App::u2w(p).c_str()) != INVALID_FILE_ATTRIBUTES;
+    DWORD attr = GetFileAttributesW(App::u2w(p).c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 std::string App::entLabel(Sec* e) {
@@ -217,6 +253,9 @@ Sec* App::sysOfEntity(Sec* e) {
     return nullptr;
 }
 
+static bool ringBase(const std::string& b) { return b=="SaturnRing" || b.rfind("Ring_",0)==0; }
+static double displayRadius(const Ent& e, double zoom);
+
 void App::collectEnts(Sec* sys, std::vector<Ent>& out) {
     if (!sys) return;
     Sec* ents = sys->sub("Entities");
@@ -225,7 +264,7 @@ void App::collectEnts(Sec* sys, std::vector<Ent>& out) {
         Ent en;
         en.sec = e;
         en.id = e->name;
-        en.base = e->val("Base");
+        en.base = canonicalBase(e->val("Base"));
         en.owner = e->val("Owner");
         Sec* nm = e->sub("Name");
         if (nm) en.name = nm->val("english");
@@ -236,24 +275,73 @@ void App::collectEnts(Sec* sys, std::vector<Ent>& out) {
             en.z = (float)atof(p[2].c_str());
         }
         en.sc = (float)atof(e->val("Scale").c_str());
-        if (en.sc <= 0) en.sc = 1;
+        if (!std::isfinite(en.sc) || en.sc <= 0) en.sc = 1;
+        en.diameter=atof(e->val("Diameter").c_str());
+        if ((en.base=="Planet" || en.base=="PlanetMoon") && !(en.diameter>0)) en.diameter=200.*en.sc;
         out.push_back(en);
+    }
+    // Rings can precede the host and be slightly off center (E3M3 Beta Five).
+    // Match in the projected plane, ignoring Z. Reserve space for the rim and label.
+    for (auto& ring:out) if (ringBase(ring.base)) {
+        Ent* host=nullptr;
+        double offset=0;
+        for (auto& body:out) if (body.base=="Planet" || body.base=="PlanetMoon") {
+            double d=hypot(body.x-ring.x,body.y-ring.y);
+            if (d<=body.diameter*.1 && (!host || d<offset)) { host=&body; offset=d; }
+        }
+        if (host) {
+            ring.ringInnerPx=displayRadius(*host,zoom)+offset*zoom;
+            host->labelExtentPx=std::max(host->labelExtentPx,displayRadius(ring,zoom)+offset*zoom);
+        }
     }
 }
 
-Sec* App::pickEntity(const std::vector<Ent>& ents, POINT pt) {
+// Symbolic sizes: each family has different model units. Keep tiny moons selectable.
+static double displayRadius(const Ent& e, double zoom) {
+    const double factor=std::clamp(sqrt(zoom/.02),.6,4.);
+    auto planet=[&](double diameter){return std::clamp(diameter*.0045*factor,2.8,160.);};
+    if (e.base=="Planet" || e.base=="PlanetMoon") return planet(e.diameter);
+    if (ringBase(e.base)) {
+        // Keep both strokes and the rim hit target clear of the planet, even at minimum zoom.
+        if (e.ringInnerPx>0) return e.ringInnerPx+6.+std::min(.5*e.sc*factor,160.);
+        return std::clamp(.62*e.sc*factor,2.8,160.);
+    }
+    if (e.base.find("Sun")!=std::string::npos) return std::clamp((e.base=="Sun"?48.:28.)*e.sc*factor,2.8,160.);
+    return glyphR(e.base);
+}
+
+// View space is Y-up. Rotate both the scene and its center; pan stays in world units.
+struct CanvasXY { double x, y; };
+
+static CanvasXY toView(const App& a, double x, double y) {
+    return a.rotateCW ? CanvasXY{y,-x} : CanvasXY{x,y};
+}
+
+static CanvasXY fromView(const App& a, double right, double up) {
+    return a.rotateCW ? CanvasXY{-up,right} : CanvasXY{right,up};
+}
+
+static CanvasXY canvasToWorld(const App& a, POINT pt) {
     RECT rc;
-    GetClientRect(hCanvas, &rc);
-    double wx = panX + (pt.x - rc.right / 2.0) / zoom;
-    double wy = panY - (pt.y - rc.bottom / 2.0) / zoom;
+    GetClientRect(a.hCanvas, &rc);
+    auto d=fromView(a,(pt.x-rc.right/2.0)/a.zoom,(rc.bottom/2.0-pt.y)/a.zoom);
+    return {a.panX+d.x,a.panY+d.y};
+}
+
+Sec* App::pickEntity(const std::vector<Ent>& ents, POINT pt) {
+    auto [wx,wy]=canvasToWorld(*this,pt);
     Sec* best = nullptr;
     double bestD = 1e18;
     for (auto& e : ents) {
         if (e.base.find("Background") == 0 || e.base == "HyperSpaceBack") continue;
         double dx = (e.x - wx) * zoom, dy = (e.y - wy) * zoom;
         double d = sqrt(dx * dx + dy * dy);
-        double r = glyphR(e.base) + 6.0;
-        if (d < r && d < bestD) { bestD = d; best = e.sec; }
+        double r = displayRadius(e,zoom);
+        double score=ringBase(e.base)?fabs(d-r):d;
+        if (score < (ringBase(e.base)?5.:r+5.) && (score < bestD || (score==bestD && unitMarker(e.base)))) {
+            bestD=score;
+            best=e.sec;
+        }
     }
     return best;
 }
@@ -270,26 +358,42 @@ void App::updateTitle() {
     SetWindowTextW(hMain, u2w(t).c_str());
 }
 
+static void frameSystem(App* a, Sec* sys);
+
+static std::string zoomText(double pixelsPerUnit) {
+    char text[32];
+    snprintf(text,sizeof(text),"%.2fx",pixelsPerUnit*100.0);
+    return text;
+}
+
 void App::updateStatus() {
     if (!hStatus) return;
     bool hasDoc = doc != nullptr;
-    for (HWND b : {hBtnPlanet, hBtnSun, hBtnAst, hBtnWreck, hBtnJump, hBtnRoute, hBtnEmpire, hBtnValidate, hBtnJumpSpots})
+    for (int id:{IDM_SAVE,IDM_SAVEAS,IDM_DEPLOY,IDM_PORTABLE,IDM_LOCALIZED,IDM_VALIDATE,IDM_ADD_ROUTE})
+        EnableMenuItem(GetMenu(hMain),id,MF_BYCOMMAND|(hasDoc?MF_ENABLED:MF_GRAYED));
+    EnableWindow(GetDlgItem(hCanvas,IDC_ROTATE_VIEW),hasDoc);
+    EnableWindow(cboSys,hasDoc);
+    EnableWindow(chkSysOnly,hasDoc);
+    for (int id = IDM_SETTINGS; id <= IDM_DRAFT; ++id) {
+        EnableWindow(GetDlgItem(hMain, id), hasDoc);
+        EnableMenuItem(GetMenu(hMain), id, MF_BYCOMMAND | (hasDoc ? MF_ENABLED : MF_GRAYED));
+    }
+    for (HWND b : {hBtnPlanet, hBtnSun, hBtnAst, hBtnWreck, hBtnJump, hBtnRoute, hBtnEmpire, hBtnValidate})
         if (b) EnableWindow(b, hasDoc);
     if (!doc) {
-        SendMessageW(hStatus, SB_SETTEXTW, 0, (LPARAM)L"No map loaded");
-        SendMessageW(hStatus, SB_SETTEXTW, 1, (LPARAM)L"File > New map or Open");
-        SendMessageW(hStatus, SB_SETTEXTW, 2, (LPARAM)L"");
+        SendMessageW(hStatus,SB_SETTEXTW,0,(LPARAM)L"New map: Ctrl+N     Open map: Ctrl+O");
         return;
     }
-    std::string s1 = filePath.empty() ? "Untitled" : filePath;
+    std::string s1 = doc->root->val("MultiPlayerName");
+    if (s1.empty()) s1="Untitled map";
+    if (!filePath.empty()) s1+="    |    "+filePath;
     std::string s2;
     if (curSys) {
         s2 = "System: " + shortSys(curSys->name) + "  Entities: " + std::to_string(entitiesOf(curSys).size());
     }
-    char z[32];
-    snprintf(z, sizeof(z), "Zoom: %.3f", zoom);
-    std::string s3 = z;
+    std::string s3 = "Zoom: " + zoomText(zoom);
     SendMessageW(hStatus, SB_SETTEXTW, 0, (LPARAM)u2w(s1).c_str());
+    SendMessageW(hStatus, SB_SETTIPTEXTW, 0, (LPARAM)u2w(filePath).c_str());
     SendMessageW(hStatus, SB_SETTEXTW, 1, (LPARAM)u2w(s2).c_str());
     SendMessageW(hStatus, SB_SETTEXTW, 2, (LPARAM)u2w(s3).c_str());
 }
@@ -310,9 +414,6 @@ void App::doUndo(bool redoMode) {
     std::string s = from.back();
     std::vector<int> sp = sel ? sel->path() : std::vector<int>();
     std::string sk = selKey ? selKey->name : "";
-    from.pop_back();
-    to.push_back(serialize(doc));
-    if (to.size() > 100) to.erase(to.begin());
     Doc* nd;
     try {
         nd = parse(s);
@@ -320,6 +421,9 @@ void App::doUndo(bool redoMode) {
         MessageBoxA(hMain, e.what(), "Undo failed", MB_ICONERROR);
         return;
     }
+    from.pop_back();
+    to.push_back(serialize(doc));
+    if (to.size() > 100) to.erase(to.begin());
     delete doc;
     doc = nd;
     Sec* sec = doc->root;
@@ -359,10 +463,11 @@ void App::updateLabel(Sec* s) {
     TreeView_SetItem(hTree, &iv);
 }
 
-void App::syncRows() {
+void App::syncRows(const char* field) {
     if (updating) return;
+    updating = true;
     for (auto& r : rows) {
-        if (r.fname != "Pos" || !r.owner) continue;
+        if (r.fname != field || !r.owner) continue;
         std::string sn = r.fname, kn = r.fname;
         size_t dot = r.fname.find('.');
         if (dot != std::string::npos) { sn = r.fname.substr(0, dot); kn = r.fname.substr(dot + 1); }
@@ -374,7 +479,16 @@ void App::syncRows() {
         }
         std::string txt = joinComma(cur);
         if (trim(getW(r.ed)) != txt) setW(r.ed, txt);
+        r.displayed = trim(getW(r.ed));
     }
+    updating = false;
+}
+
+static void refreshModels(App* app, Sec* planet);
+static bool listField(const std::string& key) {
+    static const std::set<std::string> fields = {"Pos", "Rot", "Scale", "PlayerStartPos", "PlayerEmpireName",
+        "Ambient", "Diffuse", "Specular", "Position", "Color", "Neutral", "RotateAxis"};
+    return fields.count(key) != 0;
 }
 
 void App::flushRows(bool recordUndo) {
@@ -382,50 +496,49 @@ void App::flushRows(bool recordUndo) {
     bool chg = false;
     for (auto& r : rows) {
         if (r.fname.empty() || !r.owner) continue;
-        std::string sn = r.fname, kn = r.fname;
-        size_t dot = r.fname.find('.');
-        if (dot != std::string::npos) { sn = r.fname.substr(0, dot); kn = r.fname.substr(dot + 1); }
-        Sec* t = dot == std::string::npos ? r.owner : r.owner->sub(sn);
-        std::vector<std::string> cur;
-        if (t) {
-            Key* k = t->key(kn);
-            if (k) for (auto& v : k->vals) cur.push_back(v.s);
-        }
-        if (joinComma(cur) != trim(getW(r.ed))) { chg = true; break; }
+        if (r.displayed != trim(getW(r.ed))) { chg = true; break; }
     }
-    if (chg && recordUndo) pushUndo();
+    if (chg && recordUndo && !liveDirty) pushUndo();
+    bool headerChanged = false;
+    Sec* typeChanged = nullptr;
     for (auto& r : rows) {
         if (r.fname.empty() || !r.owner) continue;
         std::string sn = r.fname, kn = r.fname;
         size_t dot = r.fname.find('.');
         if (dot != std::string::npos) { sn = r.fname.substr(0, dot); kn = r.fname.substr(dot + 1); }
         Sec* t = dot == std::string::npos ? r.owner : r.owner->sub(sn);
-        std::vector<std::string> cur;
-        if (t) {
-            Key* k = t->key(kn);
-            if (k) for (auto& v : k->vals) cur.push_back(v.s);
-        }
         std::string text = trim(getW(r.ed));
-        if (joinComma(cur) == text) continue;
+        if (r.displayed == text) continue;
+        r.displayed = text;
         if (kn == "Base") baseChanged = true;
+        if (kn == "Type") typeChanged = r.owner;
+        if (t == doc->root) headerChanged = true;
         if (text.empty()) {
-            if (t && t->key(kn)) t->delKey(kn);
+            if (t && t->key(kn)) {
+                if (selKey == t->key(kn)) selKey = nullptr;
+                t->delKey(kn);
+            }
         } else {
             if (!t) t = r.owner->addSub(sn);
-            t->setVals(kn, splitComma(text));
+            if (listField(kn) || t->vals(kn).size() > 1) t->setVals(kn, splitComma(text));
+            else t->setVal(kn, text);
+            if (t == doc->root && rows.size() == 1 && !sel) selKey = t->key(kn);
             if (kn == "Diameter") {
-                std::string b = r.owner->val("Base");
+                std::string b = canonicalBase(r.owner->val("Base"));
                 if (b == "Planet" || b == "PlanetMoon") {
                     double d = atof(text.c_str());
                     if (d > 0) {
                         std::string sc = fmtN(d / 200.0);
                         r.owner->setVals("Scale", {sc, sc, sc});
+                        syncRows("Scale");
                     }
                 }
             }
         }
     }
     if (chg) {
+        if (typeChanged) refreshModels(this,typeChanged);
+        if (headerChanged) rebuildTree(); // deleting a header can invalidate all deque key pointers
         for (auto& r : rows)
             if (!r.fname.empty() && r.owner) {
                 for (Sec* x = r.owner; x; x = x->parent) updateLabel(x);
@@ -436,7 +549,6 @@ void App::flushRows(bool recordUndo) {
     liveDirty = false;
 }
 
-static bool isShipBase(const std::string& b);
 static std::vector<std::string> optionsFor(App* a, const std::string& fname, Sec* owner);
 static Sec* makeEmpire(const std::string& id, int idx);
 static bool isProtected(Sec* s);
@@ -482,9 +594,9 @@ static std::vector<std::string> entityFields(const std::string& b) {
     return f;
 }
 
-static std::vector<std::string> systemFields(bool hyper) {
+static std::vector<std::string> systemFields(bool hyperspace) {
     std::vector<std::string> f = {"Base", "Ambient", "Sun"};
-    if (hyper) f.push_back("Real");
+    if (hyperspace) f.push_back("Real");
     f.push_back("PointLight.Diffuse");
     f.push_back("PointLight.Specular");
     f.push_back("PointLight.Position");
@@ -510,13 +622,18 @@ static std::vector<std::string> headerFields() {
 }
 
 void App::rebuildInspector() {
+    if (!hIns || !doc) return;
+    // Don't paint intermediate controls while replacing the selection.
+    SendMessageW(hIns,WM_SETREDRAW,FALSE,0);
+    scrollY=0;
     for (auto& r : rows) {
         if (r.lbl) DestroyWindow(r.lbl);
+        if (r.aux) DestroyWindow(r.aux);
         if (r.ed) DestroyWindow(r.ed);
         if (r.del) DestroyWindow(r.del);
     }
     rows.clear();
-    if (!hIns || !doc) return;
+    liveDirty = baseChanged = false;
     std::vector<std::string> fields;
     Sec* baseOwner = nullptr;
     if (selKey && selKeyOwner) {
@@ -525,9 +642,13 @@ void App::rebuildInspector() {
     } else if (sel) {
         baseOwner = sel;
         bool isEnt = sel->hasKey("Base") && sel->parent && sel->parent->name == "Entities";
-        if (isEnt) fields = entityFields(sel->val("Base"));
+        if (isEnt) fields = entityFields(canonicalBase(sel->val("Base")));
         else if (sel->val("Base") == "SolarSystem") fields = systemFields(sel->name == "HyperSpace");
         else if (sel->parent && sel->parent->name == "Empires") fields = empireFields(sel->name);
+        else if (sel==doc->root) {
+            fields=headerFields();
+            for (auto& k:sel->keys) if (std::find(fields.begin(),fields.end(),k.name)==fields.end()) fields.push_back(k.name);
+        }
         else for (auto& k : sel->keys) fields.push_back(k.name);
     } else {
         baseOwner = doc->root;
@@ -537,7 +658,11 @@ void App::rebuildInspector() {
         Row r;
         r.fname = fields[i];
         r.owner = baseOwner;
-        r.disp = fields[i] == "Name.english" ? "Name(english)" : fields[i];
+        r.disp = fields[i] == "Name.english" ? "Name (English)" : fields[i];
+        if (r.disp.rfind("PointLight.",0)==0) r.disp="Light: "+r.disp.substr(11);
+        if (r.disp=="PlanetModelInfoName") r.disp="Planet model";
+        if (r.disp=="TransferNeededToSave") r.disp="Transfer to save";
+        if (r.disp=="TransferNeededToSelect") r.disp="Transfer to select";
         std::string sn = fields[i], kn = fields[i];
         size_t dot = fields[i].find('.');
         if (dot != std::string::npos) { sn = fields[i].substr(0, dot); kn = fields[i].substr(dot + 1); }
@@ -547,32 +672,49 @@ void App::rebuildInspector() {
             if (k) r.k = k;
         }
         r.lbl = CreateWindowExW(0, L"STATIC", u2w(r.disp).c_str(),
-            WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, 8, 8 + (int)i * 28, 138, 24, hIns, nullptr, inst, nullptr);
-        SetWindowLongPtrW(r.lbl, GWL_STYLE, GetWindowLongPtrW(r.lbl, GWL_STYLE) | SS_CENTERIMAGE | SS_ENDELLIPSIS);
+            WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE | SS_ENDELLIPSIS,
+            0,0,0,0,hIns,nullptr,inst,nullptr);
         std::vector<std::string> opts = optionsFor(this, fields[i], baseOwner);
         bool isEnt = baseOwner && baseOwner->parent && baseOwner->parent->name == "Entities";
         bool fixedBase = fields[i] == "Base" && !isEnt;
+        bool color = kn=="Color" || kn=="Ambient" || kn=="Specular" || kn=="Diffuse";
+        static const std::set<std::string> integers={"Money","Population","Capacity","Diameter","LevelNr","MaxShipGroupNr","MaxSpyGroupNr","MaxSpecialGroupNr","NeededNumberOfShips"};
+        bool number=integers.count(kn)!=0;
         if (!opts.empty()) {
-            r.ed = CreateWindowExW(0, WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP, 150, 8 + (int)i * 28, 190, 24, hIns, (HMENU)(INT_PTR)(i + 1), inst, nullptr);
+            r.ed = CreateWindowExW(0, WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP, 0,0,0,0, hIns, (HMENU)(INT_PTR)(i + 1), inst, nullptr);
             for (auto& o : opts) SendMessageW(r.ed, CB_ADDSTRING, 0, (LPARAM)u2w(o).c_str());
         } else {
             DWORD st = WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP | WS_BORDER;
             if (fixedBase) st |= ES_READONLY;
-            r.ed = CreateWindowExW(0, WC_EDITW, L"", st, 150, 8 + (int)i * 28, 190, 24, hIns, (HMENU)(INT_PTR)(i + 1), inst, nullptr);
+            if (number) st |= ES_NUMBER;
+            r.ed = CreateWindowExW(0, WC_EDITW, L"", st, 0,0,0,0, hIns, (HMENU)(INT_PTR)(i + 1), inst, nullptr);
         }
         if (fixedBase) SendMessageW(r.ed, EM_SETREADONLY, TRUE, 0);
+        if (color || number) {
+            r.aux=CreateWindowExW(0,color?L"BUTTON":UPDOWN_CLASSW,color?L"...":L"",
+                WS_CHILD|WS_VISIBLE|(color?WS_TABSTOP:(UDS_SETBUDDYINT|UDS_ARROWKEYS|UDS_NOTHOUSANDS)),
+                0,0,0,0,hIns,(HMENU)(INT_PTR)(IDB_ROWAUX+i),inst,nullptr);
+            if (number) {
+                SendMessageW(r.aux,UDM_SETBUDDY,(WPARAM)r.ed,0);
+                SendMessageW(r.aux,UDM_SETRANGE32,0,2147483647);
+                setW(r.ed,"");
+            }
+        }
         if (r.k) {
             std::vector<std::string> cur;
             for (auto& v : r.k->vals) cur.push_back(v.s);
             setW(r.ed, joinComma(cur));
         }
-        r.del = CreateWindowExW(0, L"BUTTON", L"x", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 344, 8 + (int)i * 28, 28, 24, hIns, (HMENU)(INT_PTR)(IDB_ROWDEL + i), inst, nullptr);
-        if (!r.k) ShowWindow(r.del, SW_HIDE);
-        for (HWND c : {r.lbl, r.ed, r.del}) SendMessageW(c, WM_SETFONT, (WPARAM)hFont, TRUE);
+        r.del = CreateWindowExW(0, L"BUTTON", L"x", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, hIns, (HMENU)(INT_PTR)(IDB_ROWDEL + i), inst, nullptr);
+        if (!r.k || fixedBase) ShowWindow(r.del, SW_HIDE);
+        for (HWND c : {r.lbl, r.ed, r.del}) SendMessageW(c, WM_SETFONT, (WPARAM)hFont, FALSE);
+        // A combo can display the list's casing instead of the original spelling.
+        r.displayed = trim(getW(r.ed));
         rows.push_back(std::move(r));
     }
-    SetWindowTextW(lblInfo, u2w(!doc ? "No map loaded. Use File > New map / Open." : (sel ? ("Section: " + sel->name) : "Map properties")).c_str());
-    SendMessageW(hMain, WM_SIZE, 0, 0);
+    setW(lblInfo,sel && sel->parent ? "Properties: " + sel->name : "Map properties");
+    SendMessageW(hIns,WM_SETREDRAW,TRUE,0);
+    SendMessageW(hIns,WM_SIZE,0,0);
 }
 
 void App::rebuildSysCombo() {
@@ -590,7 +732,7 @@ void App::rebuildSysCombo() {
 
 static bool isShipBase(const std::string& b) {
     if (b.rfind("_D_", 0) == 0 || b.rfind("_H_", 0) == 0 || b.rfind("_K_", 0) == 0) return true;
-    return b == "ShipSpaceMonster" || b == "SolonBase" || b == "Marionship" || b == "mohrtehpship";
+    return b == "ShipSpaceMonster" || b == "SolonBase" || b == "SolonBase_active" || b == "Marionship" || b == "mohrtehpship";
 }
 
 static int entGroup(const std::string& base) {
@@ -667,9 +809,9 @@ void App::rebuildTree() {
             for (int g = 0; g < 6; g++) {
                 std::vector<Sec*> ents;
                 for (Sec* e : entitiesOf(curSys))
-                    if (entGroup(e->val("Base")) == g) ents.push_back(e);
+                    if (entGroup(canonicalBase(e->val("Base"))) == g) ents.push_back(e);
                 if (ents.empty()) continue;
-                addItem(groups[g], curSys, 0, TVI_ROOT, true);
+                addItem(groups[g], curSys, 2, TVI_ROOT, true);
                 for (Sec* e : ents) {
                     HTREEITEM ei = addItem(u2w("    " + entLabel(e)), e, 0, TVI_ROOT, false);
                     s2t[e] = ei;
@@ -700,9 +842,9 @@ void App::rebuildTree() {
                 s2t[sys] = si;
                 if (sys->val("Base") == "SolarSystem") {
                     HTREEITEM gi[6] = {};
-                    for (int g = 0; g < 6; g++) gi[g] = addItem(groups[g], sys, 0, si, false);
+                    for (int g = 0; g < 6; g++) gi[g] = addItem(groups[g], sys, 2, si, false);
                     for (Sec* e : entitiesOf(sys)) {
-                        int g = entGroup(e->val("Base"));
+                        int g = entGroup(canonicalBase(e->val("Base")));
                         HTREEITEM ei = addItem(u2w(entLabel(e)), e, 0, gi[g], false);
                         s2t[e] = ei;
                     }
@@ -774,7 +916,7 @@ void App::selectKey(Key* k, Sec* owner) {
 }
 
 void App::refreshCanvas() {
-    if (hCanvas) InvalidateRect(hCanvas, nullptr, TRUE);
+    if (hCanvas) InvalidateRect(hCanvas, nullptr, FALSE);
 }
 
 static std::string basePrefix(const std::string& base) {
@@ -860,8 +1002,14 @@ void App::addEntityAt(const std::string& base, double wx, double wy) {
     updateStatus();
 }
 
+static bool removeSystem(App*, Sec*, HWND);
+
 void App::deleteNode(Sec* e) {
     if (!doc || !e || !e->parent || isProtected(e)) return;
+    if (e->parent == doc->root->sub("Solar systems")) {
+        removeSystem(this,e,hMain);
+        return;
+    }
     if (!testMode() && hMain && !e->secs.empty() &&
         MessageBoxW(hMain, L"Delete this node and all its children?", L"Delete", MB_YESNO | MB_ICONQUESTION) != IDYES)
         return;
@@ -899,6 +1047,7 @@ void App::pasteSel() {
     if (!ents) ents = curSys->addSub("Entities");
     pushUndo();
     Sec* n = clipboard->clone();
+    n->order = 0;
     std::string base = n->name;
     std::string id = base + "_copy";
     int i = 1;
@@ -956,15 +1105,13 @@ static bool routeDlg(HWND h, App* a, int& from, int& to) {
         12, 32, 280, 200, dlg, (HMENU)4001, a->inst, nullptr);
     HWND cb2 = CreateWindowExW(0, WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
         12, 94, 280, 200, dlg, (HMENU)4002, a->inst, nullptr);
-    int i = 0;
     for (Sec* s : a->systems()) {
         std::wstring w = App::u2w(shortSys(s->name));
         SendMessageW(cb1, CB_ADDSTRING, 0, (LPARAM)w.c_str());
         SendMessageW(cb2, CB_ADDSTRING, 0, (LPARAM)w.c_str());
-        i++;
     }
-    SendMessageW(cb1, CB_SETCURSEL, 0, 0);
-    SendMessageW(cb2, CB_SETCURSEL, i > 1 ? 1 : 0, 0);
+    SendMessageW(cb1, CB_SETCURSEL, from, 0);
+    SendMessageW(cb2, CB_SETCURSEL, to, 0);
     HWND ok = CreateWindowExW(0, L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 110, 136, 80, 28, dlg, (HMENU)3010, a->inst, nullptr);
     HWND cancel = CreateWindowExW(0, L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 200, 136, 80, 28, dlg, (HMENU)3011, a->inst, nullptr);
     for (HWND c : {l1, l2, cb1, cb2, ok, cancel}) SendMessageW(c, WM_SETFONT, (WPARAM)a->hFont, TRUE);
@@ -1002,26 +1149,56 @@ struct JumpSpot {
     std::string other;   // raw OtherNode value (for broken spots)
 };
 
-struct JumpState {
-    App* app;
-    HWND dlg, lb, edA, edB, cb;
-    std::vector<JumpSpot> spots;
-    std::vector<Sec*> sysList;
-};
+static std::string idPart(std::string s);
+static std::pair<std::string,std::string> routeIds(App* app, Sec* a, Sec* b) {
+    std::string x=idPart(shortSys(a->name)), y=idPart(shortSys(b->name));
+    std::string ab=x+"_to_"+y, ba=y+"_to_"+x;
+    if (lower(ab)==lower(ba)) { ab+="_A"; ba+="_B"; }
+    for (int i=1;;i++) {
+        std::string suffix=i==1?"":"_"+std::to_string(i);
+        if (!findByName(app->doc->root,ab+suffix) && !findByName(app->doc->root,ba+suffix))
+            return {ab+suffix,ba+suffix};
+    }
+}
 
-static JumpState* g_js = nullptr;
+// Spread new endpoints around the local sun, including repeated links to the same system.
+static std::vector<std::string> routePosition(App* app, Sec* sys) {
+    std::vector<Ent> ents;
+    app->collectEnts(sys,ents);
+    double x=0,y=0; int count=0;
+    for (auto& e:ents) {
+        if (e.base=="JumpNode") ++count;
+        if (e.base.find("Sun")!=std::string::npos && lower(e.id)==lower(sys->val("Sun"))) {x=e.x; y=e.y;}
+    }
+    double bx=x,by=y,best=-1;
+    for (int i=0;i<96;i++) {
+        double angle=2.3999632297*(count+i), dist=25000+5000*(i%5);
+        double tx=x+cos(angle)*dist,ty=y+sin(angle)*dist;
+        double score=5000;
+        for (auto& e:ents) if (glyphR(e.base)) score=std::min(score,hypot(tx-e.x,ty-e.y));
+        if (fabs(tx)>95000 || fabs(ty)>96000) score*=0.5;
+        if (score>best) {best=score; bx=tx; by=ty;}
+        if (score>=5000) break;
+    }
+    return {fmtN(bx),fmtN(by),"2000"};
+}
 
 static std::vector<JumpSpot> collectJumpSpots(App* a) {
     std::vector<JumpSpot> out;
     if (!a->doc) return out;
     std::set<Sec*> seen;
+    std::map<std::string,Sec*> nodes;
+    for (auto* s:a->systems()) for (auto* e:a->entitiesOf(s)) if (canonicalBase(e->val("Base"))=="JumpNode") {
+        auto [it,ok]=nodes.emplace(lower(e->name),e);
+        if (!ok) it->second=nullptr;
+    }
     for (Sec* s : a->systems()) {
         for (Sec* e : a->entitiesOf(s)) {
-            if (e->val("Base") != "JumpNode" || seen.count(e)) continue;
+            if (canonicalBase(e->val("Base")) != "JumpNode" || seen.count(e)) continue;
             std::string other = e->val("OtherNode");
             bool unspecified = other.empty() || other == "0";
-            Sec* o = unspecified ? nullptr : findByName(a->doc->root, other);
-            if (!o || o->val("Base") != "JumpNode") {
+            Sec* o = unspecified ? nullptr : nodes[lower(other)];
+            if (!o || o == e || canonicalBase(o->val("Base")) != "JumpNode") {
                 out.push_back({SPOT_BROKEN, e, nullptr, other});
                 seen.insert(e);
                 continue;
@@ -1039,41 +1216,6 @@ static std::vector<JumpSpot> collectJumpSpots(App* a) {
     return out;
 }
 
-static void jsFill(JumpState* js) {
-    js->spots = collectJumpSpots(js->app);
-    SendMessageW(js->lb, LB_RESETCONTENT, 0, 0);
-    for (auto& sp : js->spots) {
-        Sec* sa = js->app->sysOfEntity(sp.a);
-        std::string t = shortSys(sa ? sa->name : "?") + "  >>  ";
-        if (sp.kind == SPOT_PAIR) {
-            Sec* sb = js->app->sysOfEntity(sp.b);
-            t += shortSys(sb ? sb->name : "?");
-        } else if (sp.other.empty() || sp.other == "0") {
-            t += "(none)";
-        } else {
-            t += "? (missing: " + sp.other + ")";
-        }
-        SendMessageW(js->lb, LB_ADDSTRING, 0, (LPARAM)App::u2w(t).c_str());
-    }
-    if (js->spots.empty()) {
-        App::setW(js->edA, "");
-        App::setW(js->edB, "");
-        SendMessageW(js->cb, CB_SETCURSEL, (WPARAM)-1, 0);
-        return;
-    }
-    SendMessageW(js->lb, LB_SETCURSEL, 0, 0);
-    JumpSpot& sp = js->spots[0];
-    App::setW(js->edA, sp.a->name);
-    App::setW(js->edB, sp.kind == SPOT_PAIR ? sp.b->name : sp.other);
-    if (sp.kind == SPOT_PAIR) {
-        Sec* sb = js->app->sysOfEntity(sp.b);
-        for (size_t i = 0; i < js->sysList.size(); i++)
-            if (js->sysList[i] == sb) { SendMessageW(js->cb, CB_SETCURSEL, (WPARAM)i, 0); break; }
-    } else {
-        SendMessageW(js->cb, CB_SETCURSEL, (WPARAM)-1, 0);
-    }
-}
-
 static bool validIdChars(const std::string& s) {
     if (s.empty()) return false;
     for (char c : s)
@@ -1082,122 +1224,26 @@ static bool validIdChars(const std::string& s) {
     return true;
 }
 
-static void jsRename(JumpState* js) {
-    App* a = js->app;
-    int i = (int)SendMessageW(js->lb, LB_GETCURSEL, 0, 0);
-    if (i < 0 || i >= (int)js->spots.size()) return;
-    JumpSpot sp = js->spots[i];
-    std::string na = trim(App::getW(js->edA));
-    std::string nb = trim(App::getW(js->edB));
-    if (na.empty()) {
-        MessageBoxW(js->dlg, L"Node id (A) may not be empty.", L"Jump spots", MB_ICONWARNING);
-        return;
-    }
-    if (!validIdChars(na)) {
-        MessageBoxW(js->dlg, L"Node ids may only contain letters, digits, '_' and '-'.", L"Jump spots", MB_ICONWARNING);
-        return;
-    }
-    if (sp.kind == SPOT_PAIR) {
-        if (nb.empty() || nb == na || !validIdChars(nb)) {
-            MessageBoxW(js->dlg, L"Enter two distinct, valid node ids.", L"Jump spots", MB_ICONWARNING);
-            return;
-        }
-        if ((na != sp.a->name && findByName(a->doc->root, na)) ||
-            (nb != sp.b->name && findByName(a->doc->root, nb))) {
-            MessageBoxW(js->dlg, L"One of the new ids is already used elsewhere in the map.", L"Jump spots", MB_ICONWARNING);
-            return;
-        }
-        a->pushUndo();
-        sp.a->name = na;
-        sp.b->name = nb;
-        sp.a->setVal("OtherNode", nb);
-        sp.b->setVal("OtherNode", na);
-        markDirty(sp.a);
-        markDirty(sp.b);
-    } else {
-        if (nb.empty()) nb = "0";
-        if (nb != "0") {
-            Sec* t = findByName(a->doc->root, nb);
-            if (!t || t->val("Base") != "JumpNode") {
-                MessageBoxW(js->dlg, L"Node id (B) must be '0' (no destination) or the id of an existing jump node.", L"Jump spots", MB_ICONWARNING);
-                return;
-            }
-        }
-        if (na != sp.a->name && findByName(a->doc->root, na)) {
-            MessageBoxW(js->dlg, L"The new id is already used elsewhere in the map.", L"Jump spots", MB_ICONWARNING);
-            return;
-        }
-        a->pushUndo();
-        sp.a->name = na;
-        sp.a->setVal("OtherNode", nb);
-        markDirty(sp.a);
-    }
-    jsFill(js);
-    a->rebuildTree();
-    a->rebuildInspector();
-    a->refreshCanvas();
-    a->updateStatus();
-}
-
-static void jsRemap(JumpState* js) {
-    App* a = js->app;
-    int i = (int)SendMessageW(js->lb, LB_GETCURSEL, 0, 0);
-    if (i < 0 || i >= (int)js->spots.size()) return;
-    int ci = (int)SendMessageW(js->cb, CB_GETCURSEL, 0, 0);
-    if (ci < 0 || ci >= (int)js->sysList.size()) {
-        MessageBoxW(js->dlg, L"Choose a target system first.", L"Jump spots", MB_ICONWARNING);
-        return;
-    }
-    JumpSpot sp = js->spots[i];
+static void setLabel(Sec* sec, const std::string& name);
+static void remapJump(App* a, JumpSpot sp, Sec* dstSys) {
     Sec* fromSys = a->sysOfEntity(sp.a);
-    if (!fromSys) return;
-    Sec* dstSys = js->sysList[ci];
     std::string na = shortSys(fromSys->name);
     std::string nb = shortSys(dstSys->name);
-    std::string idAB = na + "_to_" + nb;
-    std::string idBA = nb + "_to_" + na;
+    auto [idAB,idBA]=routeIds(a,fromSys,dstSys);
+    a->pushUndo();
     if (sp.kind == SPOT_PAIR) {
-        Sec* curSysB = a->sysOfEntity(sp.b);
-        if (!curSysB) return;
-        if (dstSys == curSysB) {
-            MessageBoxW(js->dlg, L"That pair already leads to the selected system.", L"Jump spots", MB_ICONWARNING);
-            return;
-        }
-        if ((idAB != sp.a->name && findByName(a->doc->root, idAB)) ||
-            (idBA != sp.b->name && findByName(a->doc->root, idBA))) {
-            MessageBoxW(js->dlg, L"Generated node ids are already used in the map.", L"Jump spots", MB_ICONWARNING);
-            return;
-        }
-        a->pushUndo();
         Sec* srcEnts = sp.b->parent;
         for (size_t k = 0; k < srcEnts->secs.size(); k++)
             if (srcEnts->secs[k] == sp.b) { srcEnts->secs.erase(srcEnts->secs.begin() + k); break; }
         Sec* dstEnts = dstSys->sub("Entities");
         if (!dstEnts) dstEnts = dstSys->addSub("Entities");
         sp.b->parent = dstEnts;
+        sp.b->setVals("Pos",routePosition(a,dstSys));
+        if (a->sel==sp.b) a->curSys=dstSys;
+        sp.b->order = 0;
+        markDirty(srcEnts);
         dstEnts->secs.push_back(sp.b);
-        sp.a->name = idAB;
-        sp.b->name = idBA;
-        sp.a->setVal("OtherNode", idBA);
-        sp.b->setVal("OtherNode", idAB);
-        const char* langs[] = {"english", "german", "dutch", "french", "italian", "spanish"};
-        Sec* nmA = sp.a->sub("Name");
-        if (nmA) for (const char* l : langs) nmA->setVal(l, na + " >> " + nb);
-        Sec* nmB = sp.b->sub("Name");
-        if (nmB) for (const char* l : langs) nmB->setVal(l, nb + " >> " + na);
-        markDirty(fromSys);
-        markDirty(dstSys);
     } else {
-        if (dstSys == fromSys) {
-            MessageBoxW(js->dlg, L"Target system must differ from the spot's own system.", L"Jump spots", MB_ICONWARNING);
-            return;
-        }
-        if ((idAB != sp.a->name && findByName(a->doc->root, idAB)) ||
-            findByName(a->doc->root, idBA)) {
-            MessageBoxW(js->dlg, L"Generated node ids are already used in the map.", L"Jump spots", MB_ICONWARNING);
-            return;
-        }
-        a->pushUndo();
         Sec* dstEnts = dstSys->sub("Entities");
         if (!dstEnts) dstEnts = dstSys->addSub("Entities");
         Sec* e = dstEnts->addSub(idBA);
@@ -1206,116 +1252,17 @@ static void jsRemap(JumpState* js) {
         e->setVal("OtherNode", idAB);
         e->setVal("TravelTime", "2");
         e->setVal("Alreadyused", "1");
-        double px = 0, py = 0;
-        Sec* sun = nullptr;
-        std::string sid = dstSys->val("Sun");
-        for (Sec* en : a->entitiesOf(dstSys)) if (en->name == sid) sun = en;
-        if (sun) {
-            std::vector<std::string> pv = sun->vals("Pos");
-            if (pv.size() >= 2) { px = atof(pv[0].c_str()) + 25000; py = atof(pv[1].c_str()); }
-        }
-        e->setVals("Pos", {fmtN(px), fmtN(py), "2000"});
+        e->setVals("Pos",routePosition(a,dstSys));
         e->setVals("Rot", {"0", "0", "0", "0"});
         e->setVals("Scale", {"1", "1", "1"});
-        const char* langs[] = {"english", "german", "dutch", "french", "italian", "spanish"};
-        Sec* nm = e->addSub("Name");
-        for (const char* l : langs) nm->setVal(l, nb + " >> " + na);
-        sp.a->name = idAB;
-        sp.a->setVal("OtherNode", idBA);
-        Sec* nmA = sp.a->sub("Name");
-        if (nmA) for (const char* l : langs) nmA->setVal(l, na + " >> " + nb);
-        markDirty(sp.a);
-        markDirty(dstSys);
+        sp.b=e;
     }
-    jsFill(js);
-    a->rebuildTree();
-    a->rebuildInspector();
-    a->refreshCanvas();
-    a->updateStatus();
-}
-
-static LRESULT CALLBACK jumpDlgProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    JumpState* js = g_js;
-    if (m == WM_COMMAND) {
-        int id = LOWORD(w);
-        if (id == 4020 && HIWORD(w) == LBN_SELCHANGE) {
-            int i = (int)SendMessageW(js->lb, LB_GETCURSEL, 0, 0);
-            if (i >= 0 && i < (int)js->spots.size()) {
-                JumpSpot& sp = js->spots[i];
-                App::setW(js->edA, sp.a->name);
-                App::setW(js->edB, sp.kind == SPOT_PAIR ? sp.b->name : sp.other);
-                if (sp.kind == SPOT_PAIR) {
-                    Sec* sb = js->app->sysOfEntity(sp.b);
-                    for (size_t k = 0; k < js->sysList.size(); k++)
-                        if (js->sysList[k] == sb) { SendMessageW(js->cb, CB_SETCURSEL, (WPARAM)k, 0); break; }
-                } else {
-                    SendMessageW(js->cb, CB_SETCURSEL, (WPARAM)-1, 0);
-                }
-            }
-            return 0;
-        }
-        if (id == 4021) { jsRename(js); return 0; }
-        if (id == 4022) { jsRemap(js); return 0; }
-        if (id == 4023 || id == IDCANCEL) { g_dlgResult = 4023; return 0; }
-    }
-    if (m == WM_CLOSE) { g_dlgResult = 4023; return 0; }
-    return DefDlgProcW(h, m, w, l);
-}
-
-static void jumpSpotsDlg(HWND h, App* a) {
-    if (!a->doc) return;
-    HWND dlg = CreateWindowExW(0, L"#32770", L"Jump spots", WS_CAPTION | WS_SYSMENU | WS_POPUP | DS_CENTER,
-        0, 0, 470, 360, h, nullptr, a->inst, nullptr);
-    JumpState js;
-    js.app = a;
-    js.dlg = dlg;
-    js.sysList = a->systems();
-    HWND lTop = CreateWindowExW(0, L"STATIC", L"Jump route pairs and broken spots", WS_CHILD | WS_VISIBLE, 12, 10, 230, 20, dlg, nullptr, a->inst, nullptr);
-    js.lb = CreateWindowExW(0, L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | WS_TABSTOP,
-        12, 32, 300, 292, dlg, (HMENU)4020, a->inst, nullptr);
-    HWND lA = CreateWindowExW(0, L"STATIC", L"Node id (A)", WS_CHILD | WS_VISIBLE, 324, 32, 128, 20, dlg, nullptr, a->inst, nullptr);
-    js.edA = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP,
-        324, 54, 128, 24, dlg, nullptr, a->inst, nullptr);
-    HWND lB = CreateWindowExW(0, L"STATIC", L"Node id (B) / dest.", WS_CHILD | WS_VISIBLE, 324, 86, 128, 20, dlg, nullptr, a->inst, nullptr);
-    js.edB = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP,
-        324, 108, 128, 24, dlg, nullptr, a->inst, nullptr);
-    HWND lT = CreateWindowExW(0, L"STATIC", L"Target system", WS_CHILD | WS_VISIBLE, 324, 140, 128, 20, dlg, nullptr, a->inst, nullptr);
-    js.cb = CreateWindowExW(0, WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-        324, 162, 128, 200, dlg, (HMENU)4026, a->inst, nullptr);
-    for (Sec* s : js.sysList)
-        SendMessageW(js.cb, CB_ADDSTRING, 0, (LPARAM)App::u2w(shortSys(s->name)).c_str());
-    HWND bRename = CreateWindowExW(0, L"BUTTON", L"Rename", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-        324, 208, 128, 28, dlg, (HMENU)4021, a->inst, nullptr);
-    HWND bRemap = CreateWindowExW(0, L"BUTTON", L"Set target", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-        324, 242, 128, 28, dlg, (HMENU)4022, a->inst, nullptr);
-    HWND bClose = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-        324, 276, 128, 28, dlg, (HMENU)4023, a->inst, nullptr);
-    for (HWND c : {lTop, js.lb, lA, js.edA, lB, js.edB, lT, js.cb, bRename, bRemap, bClose})
-        SendMessageW(c, WM_SETFONT, (WPARAM)a->hFont, TRUE);
-    SendMessageW(dlg, DM_SETDEFID, 4021, 0);
-    g_js = &js;
-    SetWindowLongPtrW(dlg, GWLP_WNDPROC, (LONG_PTR)jumpDlgProc);
-    jsFill(&js);
-    centerDlg(dlg, h);
-    ShowWindow(dlg, SW_SHOW);
-    EnableWindow(h, FALSE);
-    g_dlgResult = 0;
-    MSG msg;
-    while (g_dlgResult == 0 && GetMessageW(&msg, nullptr, 0, 0)) {
-        if (!IsDialogMessageW(dlg, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    g_js = nullptr;
-    if (IsWindow(dlg)) DestroyWindow(dlg);
-    EnableWindow(h, TRUE);
-    SetFocus(a->hCanvas);
-    a->rebuildTree();
-    a->rebuildSysCombo();
-    a->rebuildInspector();
-    a->refreshCanvas();
-    a->updateStatus();
+    sp.a->name=idAB;
+    sp.b->name=idBA;
+    sp.a->setVal("OtherNode",idBA);
+    sp.b->setVal("OtherNode",idAB);
+    setLabel(sp.a,na+" >> "+nb);
+    setLabel(sp.b,nb+" >> "+na);
 }
 
 void App::addEmpire() {
@@ -1353,43 +1300,22 @@ void App::addEmpire() {
 void App::addJumpRoute() {
     if (!doc) return;
     std::vector<Sec*> sys = systems();
-    if (sys.size() < 2) {
-        MessageBoxW(hMain, L"Need at least 2 systems for a jump route", L"Jump route", MB_ICONWARNING);
-        return;
-    }
-    int from = 0, to = 1;
+    if (sys.empty()) return;
+    int from=0;
+    for (size_t i=0;i<sys.size();i++) if (sys[i]==curSys) from=(int)i;
+    int to=(from+1)%(int)sys.size();
     if (!routeDlg(hMain, this, from, to)) return;
-    if (from == to || from < 0 || to < 0 || from >= (int)sys.size() || to >= (int)sys.size()) return;
+    if (from < 0 || to < 0 || from >= (int)sys.size() || to >= (int)sys.size()) return;
+    connectSystems(sys[from],sys[to]);
+}
+
+void App::connectSystems(Sec* a, Sec* b) {
     flushRows(true);
-    pushUndo();
-    Sec* a = sys[from];
-    Sec* b = sys[to];
     std::string na = shortSys(a->name), nb = shortSys(b->name);
-    std::string idAB = na + "_to_" + nb;
-    std::string idBA = nb + "_to_" + na;
-    if (findByName(doc->root, idAB) || findByName(doc->root, idBA)) {
-        MessageBoxW(hMain, L"A node with that name already exists", L"Jump route", MB_ICONWARNING);
-        return;
-    }
-    Sec* sunA = nullptr;
-    Sec* sunB = nullptr;
-    std::string sidA = a->val("Sun"), sidB = b->val("Sun");
-    for (Sec* e : entitiesOf(a)) if (e->name == sidA) sunA = e;
-    for (Sec* e : entitiesOf(b)) if (e->name == sidB) sunB = e;
-    double ax = 0, ay = 0, bx = 0, by = 0;
-    if (sunA) {
-        auto p = sunA->vals("Pos");
-        if (p.size() >= 2) { ax = atof(p[0].c_str()); ay = atof(p[1].c_str()); }
-    }
-    if (sunB) {
-        auto p = sunB->vals("Pos");
-        if (p.size() >= 2) { bx = atof(p[0].c_str()); by = atof(p[1].c_str()); }
-    }
-    double dx = bx - ax, dy = by - ay;
-    double d = sqrt(dx * dx + dy * dy);
-    if (d < 1) { dx = 1; dy = 0; d = 1; }
-    dx /= d; dy /= d;
-    auto make = [&](Sec* sys, const std::string& id, const std::string& other, double px, double py, const std::string& label) {
+    auto [idAB,idBA]=routeIds(this,a,b);
+    pushUndo();
+    auto make = [&](Sec* sys, const std::string& id, const std::string& other, const std::string& label) {
+        auto position=routePosition(this,sys);
         Sec* ents = sys->sub("Entities");
         if (!ents) ents = sys->addSub("Entities");
         Sec* e = ents->addSub(id);
@@ -1397,66 +1323,23 @@ void App::addJumpRoute() {
         e->setVal("Owner", "NONE");
         e->setVal("OtherNode", other);
         e->setVal("TravelTime", "2");
-        e->setVals("Pos", {fmtN(px), fmtN(py), "2000"});
+        e->setVals("Pos",position);
         e->setVals("Rot", {"0", "0", "0", "0"});
         e->setVals("Scale", {"1", "1", "1"});
         e->setVal("Alreadyused", "1");
         Sec* nm = e->addSub("Name");
         const char* langs[] = {"english", "german", "dutch", "french", "italian", "spanish"};
         for (const char* l : langs) nm->setVal(l, label);
+        return e;
     };
-    make(a, idAB, idBA, ax + dx * 25000, ay + dy * 25000, na + " >> " + nb);
-    make(b, idBA, idAB, bx - dx * 25000, by - dy * 25000, nb + " >> " + na);
+    sel=make(a,idAB,idBA,na+" >> "+nb);
+    make(b,idBA,idAB,nb+" >> "+na);
+    curSys=a; selKey=nullptr;
+    rebuildSysCombo();
     rebuildTree();
     rebuildInspector();
     refreshCanvas();
     updateStatus();
-}
-
-static bool newMapDlg(HWND h, App* a, std::string& name, int& players, std::string& sys) {
-    HWND dlg = CreateWindowExW(0, L"#32770", L"New map", WS_CAPTION | WS_SYSMENU | WS_POPUP | DS_CENTER,
-        0, 0, 360, 220, h, nullptr, a->inst, nullptr);
-    struct F { const wchar_t* lbl; int id; const wchar_t* def; };
-    F fields[] = {
-        {L"Map name", 3001, L"Nova"},
-        {L"Players (1-6)", 3002, L"3"},
-        {L"First system name", 3003, L"Sarnath"},
-    };
-    int y = 10;
-    for (auto& f : fields) {
-        HWND lb = CreateWindowExW(0, L"STATIC", f.lbl, WS_CHILD | WS_VISIBLE, 12, y + 4, 150, 20, dlg, nullptr, a->inst, nullptr);
-        SendMessageW(lb, WM_SETFONT, (WPARAM)a->hFont, TRUE);
-        HWND ed = CreateWindowExW(0, WC_EDITW, f.def, WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 160, y - 2, 180, 24, dlg, (HMENU)(INT_PTR)f.id, a->inst, nullptr);
-        SendMessageW(ed, WM_SETFONT, (WPARAM)a->hFont, TRUE);
-        y += 34;
-    }
-    HWND ok = CreateWindowExW(0, L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 140, y + 14, 80, 28, dlg, (HMENU)3010, a->inst, nullptr);
-    HWND cancel = CreateWindowExW(0, L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE, 230, y + 14, 80, 28, dlg, (HMENU)3011, a->inst, nullptr);
-    for (HWND c : {ok, cancel}) SendMessageW(c, WM_SETFONT, (WPARAM)a->hFont, TRUE);
-    SendMessageW(dlg, DM_SETDEFID, 3010, 0);
-    SetWindowLongPtrW(dlg, GWLP_WNDPROC, (LONG_PTR)modalProc);
-    centerDlg(dlg, h);
-    ShowWindow(dlg, SW_SHOW);
-    EnableWindow(h, FALSE);
-    g_dlgResult = 0;
-    bool done = false;
-    MSG msg;
-    while (g_dlgResult == 0 && GetMessageW(&msg, nullptr, 0, 0)) {
-        if (!IsDialogMessageW(dlg, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    if (g_dlgResult == 3010) {
-        name = App::getW(GetDlgItem(dlg, 3001));
-        players = atoi(App::getW(GetDlgItem(dlg, 3002)).c_str());
-        sys = App::getW(GetDlgItem(dlg, 3003));
-        if (!name.empty() && players >= 1 && players <= 6 && !sys.empty()) done = true;
-    }
-    if (IsWindow(dlg)) DestroyWindow(dlg);
-    EnableWindow(h, TRUE);
-    SetFocus(a->hTree);
-    return done;
 }
 
 static bool isBinaryInf(const std::string& text) {
@@ -1482,18 +1365,27 @@ static std::string findInftool() {
     return "";
 }
 
-static bool runInftool(const std::string& tool, const std::string& path) {
-    std::wstring cmdline = L"\"" + App::u2w(tool) + L"\" decode \"" + App::u2w(path) + L"\"";
+static bool runInftool(const std::string& tool, const std::string& path, const std::string& output) {
+    std::wstring cmdline = L"\"" + App::u2w(tool) + L"\" decode \"" + App::u2w(path) + L"\" \"" + App::u2w(output) + L"\"";
     STARTUPINFOW si = {};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(nullptr, (LPWSTR)cmdline.c_str(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
-    WaitForSingleObject(pi.hProcess, 30000);
+    if (!CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
     DWORD code = 0;
-    GetExitCodeProcess(pi.hProcess, &code);
+    bool ok = WaitForSingleObject(pi.hProcess, 30000) == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &code) && code == 0;
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
-    return code == 0;
+    return ok;
+}
+
+static std::string decodeCopy(const std::string& tool, const std::string& path) {
+    wchar_t dir[MAX_PATH], temp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, dir);
+    if (!n || n >= MAX_PATH || !GetTempFileNameW(dir, L"hmi", 0, temp)) return "";
+    std::string dst = App::w2u(temp);
+    std::string result = runInftool(tool, path, dst) ? readFile(dst) : "";
+    DeleteFileW(temp);
+    return result;
 }
 
 struct Cat {
@@ -1537,9 +1429,6 @@ static std::string cacheDir() {
 }
 
 static std::string gameLevelsDir() {
-    std::string a = exeDir() + "\\Game_Inf\\Levels";
-    DWORD attr = GetFileAttributesA(a.c_str());
-    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) return a;
     return App::w2u(kGameDir) + "\\Game_Inf\\Levels";
 }
 
@@ -1559,8 +1448,8 @@ static void ensureCache() {
         }
         std::string dir = dst.substr(0, dst.find_last_of('\\'));
         mkdirs(App::u2w(dir));
-        writeFile(dst, text);
-        runInftool(tool, dst);
+        std::string decoded = decodeCopy(tool, p);
+        if (!decoded.empty()) writeFile(dst, decoded);
     });
 }
 
@@ -1585,7 +1474,7 @@ static void scanGameData() {
                     Sec* ents = sys->sub("Entities");
                     if (!ents) continue;
                     for (Sec* e : ents->secs) {
-                        std::string b = e->val("Base");
+                        std::string b = canonicalBase(e->val("Base"));
                         if (!b.empty()) addUnique(g_cat.bases, b);
                         std::string f = e->val("Formation");
                         if (!f.empty()) addUnique(g_cat.formations, f);
@@ -1609,10 +1498,7 @@ static std::string catOf(const std::string& b) {
     if (b == "Planet" || b == "PlanetMoon") return "planet";
     if (b == "JumpNode") return "jump";
     if (b.rfind("Wreck", 0) == 0) return "wreck";
-    if (b.rfind("Asteroida", 0) == 0 || b.rfind("MineableAsteroid", 0) == 0 ||
-        b == "Storyasteroid" || b == "Storyasteroid2" || b == "StoryAsteroidSmall" ||
-        b == "Storycomet" || b == "Storycomet2")
-        return "asteroid";
+    if (asteroidBase(b)) return "asteroid";
     if (isShipBase(b)) return "ship";
     if (b.rfind("Background", 0) == 0 || b == "HyperSpaceBack") return "background";
     if (b == "MicroAsteroids" || b.rfind("MicroAsteroids", 0) == 0 || b == "Nebulae" || b == "Cloud1") return "cloud";
@@ -1625,7 +1511,7 @@ static std::vector<std::string> optionsFor(App* a, const std::string& fname, Sec
     if (fname == "Base") {
         bool isEnt = owner && owner->parent && owner->parent->name == "Entities";
         if (!isEnt) return out;
-        std::string cur = owner ? owner->val("Base") : "";
+        std::string cur = owner ? canonicalBase(owner->val("Base")) : "";
         std::string cat = catOf(cur);
         for (auto& b : g_cat.bases) {
             if (cat.empty() || cat == "env" || catOf(b) == cat) out.push_back(b);
@@ -1669,12 +1555,14 @@ static std::vector<std::string> optionsFor(App* a, const std::string& fname, Sec
         while (sys && sys->val("Base") != "SolarSystem") sys = sys->parent;
         if (sys) {
             for (Sec* e : a->entitiesOf(sys)) {
-                std::string b = e->val("Base");
+                std::string b = canonicalBase(e->val("Base"));
                 if (fname == "OrbitsAround" &&
                     b.find("Sun") == std::string::npos && b != "Planet" && b != "PlanetMoon")
                     continue;
-                if (fname == "Sun" && b.find("Sun") == std::string::npos)
+                if (fname == "Sun") {
+                    if (b.find("Sun") != std::string::npos) addUnique(out, e->name);
                     continue;
+                }
                 Sec* nm = e->sub("Name");
                 std::string en = nm ? nm->val("english") : "";
                 if (!en.empty() && en != "0") addUnique(out, en);
@@ -1687,11 +1575,30 @@ static std::vector<std::string> optionsFor(App* a, const std::string& fname, Sec
             if (ss)
                 for (Sec* sys : ss->secs)
                     for (Sec* e : a->entitiesOf(sys))
-                        if (e->val("Base") == "JumpNode") out.push_back(e->name);
+                        if (e != owner && canonicalBase(e->val("Base")) == "JumpNode") out.push_back(e->name);
         }
     }
     std::sort(out.begin(), out.end());
     return out;
+}
+
+static void refreshModels(App* a, Sec* planet) {
+    auto* pt=a->doc->root->sub("Planet types");
+    auto* type=pt?pt->sub(planet->val("Type")):nullptr;
+    if (!type || !type->sub("PlanetModelInfo")) return;
+    auto models=optionsFor(a,"PlanetModelInfoName",planet);
+    if (models.empty()) return;
+    for (auto& r:a->rows) if (r.owner==planet && r.fname=="PlanetModelInfoName") {
+        std::string model=planet->val(r.fname);
+        if (std::none_of(models.begin(),models.end(),[&](auto& id){return lower(id)==lower(model);})) {
+            model=models.front(); planet->setVal(r.fname,model);
+        }
+        a->updating=true;
+        SendMessageW(r.ed,CB_RESETCONTENT,0,0);
+        for (const auto& id:models) SendMessageW(r.ed,CB_ADDSTRING,0,(LPARAM)App::u2w(id).c_str());
+        App::setW(r.ed,model); r.displayed=trim(App::getW(r.ed));
+        a->updating=false;
+    }
 }
 
 static Sec* copyFriendsSection(const std::string& gameDir, const std::string& name) {
@@ -1700,16 +1607,13 @@ static Sec* copyFriendsSection(const std::string& gameDir, const std::string& na
     if (!fileExists(p)) return nullptr;
     std::string text = readFile(p);
     if (isBinaryInf(text)) {
-        char tmp[MAX_PATH] = "";
-        GetTempPathA(MAX_PATH, tmp);
-        std::string tpl = std::string(tmp) + "hm_tpl_level.inf";
-        writeFile(tpl, text);
         std::string tool = findInftool();
-        if (tool.empty() || !runInftool(tool, tpl)) return nullptr;
-        text = readFile(tpl);
+        if (tool.empty()) return nullptr;
+        text = decodeCopy(tool, p);
     }
     if (isBinaryInf(text) || text.empty()) return nullptr;
-    Doc* d = parse(text);
+    Doc* d;
+    try { d = parse(text); } catch (const std::exception&) { return nullptr; }
     Sec* s = d->root->sub(name);
     Sec* c = s ? s->clone() : nullptr;
     delete d;
@@ -1728,8 +1632,8 @@ static Sec* makeEmpire(const std::string& id, int idx) {
         e->setVal("LogoMdl", "gfx/interface/Ikonok/Multiplayer1/Multiplayer.bmod");
     }
     e->setVal("MaxFuel", "2");
-    static const char* colors[] = {"246,0,0", "64,211,64", "74,74,255", "255,210,0", "255,128,0", "200,0,255"};
-    e->setVal("Color", colors[idx % 6]);
+    static const char* colors[] = {"246,0,0", "64,211,64", "74,74,255", "255,210,0", "255,128,0", "200,0,255", "158,29,120", "64,196,220"};
+    e->setVals("Color", splitComma(colors[idx % 8]));
     e->setVal("Flare", "");
     e->setVal("IsRealEmpire", "1");
     e->setVal("IsRealEmpireOrIndependent", "1");
@@ -1757,36 +1661,23 @@ static Sec* makeEmpire(const std::string& id, int idx) {
     return e;
 }
 
-void App::newDoc() {
-    if (dirty && !testMode()) {
-        if (MessageBoxW(hMain, L"Discard unsaved changes?", L"New", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
-    }
-    std::string name, sysName;
-    int players = 3;
-    if (testMode()) {
-        name = "TestMap";
-        players = 3;
-        sysName = "Tessera";
-    } else {
-        if (!newMapDlg(hMain, this, name, players, sysName)) return;
-    }
-    std::string gd = w2u(kGameDir);
+static std::unique_ptr<Doc> makeNewMap(HWND parent, const std::string& name, const std::string& sysName,
+                                       const std::vector<std::string>& emps) {
+    int players=(int)emps.size();
+    std::string gd = App::w2u(kGameDir);
     Sec* pt = copyFriendsSection(gd, "Planet types");
     Sec* rc = copyFriendsSection(gd, "Races");
     if (!pt || !rc) {
-        MessageBoxW(hMain, L"Could not load [Planet types]/[Races] from stock Friends map", L"New map", MB_ICONERROR);
+        MessageBoxW(parent, L"Could not load [Planet types]/[Races] from stock Friends map", L"New map", MB_ICONERROR);
         delete pt;
         delete rc;
-        return;
+        return nullptr;
     }
-    Doc* d = new Doc;
+    auto d = std::make_unique<Doc>();
     Sec* root = d->root;
     root->setVal("MultiPlayerName", name);
-    std::string upper = name;
-    for (auto& c : upper) c = (char)toupper((unsigned char)c);
-    root->setVal("MultiPlayerDesc", "#iMULTIDESC_" + upper + "#");
-    std::vector<std::string> emps;
-    for (int i = 1; i <= players; i++) emps.push_back("Empire" + std::to_string(i));
+    root->setVal("MultiPlayerDesc",name);
+    root->key("MultiPlayerDesc")->vals.front().q=true;
     root->setVals("PlayerEmpireName", emps);
     root->setVal("Skirmish", "1");
     root->setVal("Script", name + ".scp");
@@ -1842,7 +1733,7 @@ void App::newDoc() {
         hp->setVal("Base", "Planet");
         hp->setVal("Type", "Plains");
         hp->setVal("PlanetModelInfoName", "T1");
-        hp->setVal("Owner", "Empire" + std::to_string(i + 1));
+        hp->setVal("Owner", emps[i]);
         hp->setVal("Race", "Human");
         hp->setVals("Pos", {fmtN(cos(ang) * 40000), fmtN(sin(ang) * 40000), "0"});
         hp->setVal("Diameter", "2000");
@@ -1882,7 +1773,7 @@ void App::newDoc() {
     none->setVal("Money", "0");
     none->addSub("Invention states");
     for (int i = 0; i < players; i++) {
-        Sec* emp = makeEmpire("Empire" + std::to_string(i + 1), i);
+        Sec* emp = makeEmpire(emps[i], atoi(emps[i].c_str()+6)-1);
         emp->parent = em;
         em->secs.push_back(emp);
     }
@@ -1918,19 +1809,30 @@ void App::newDoc() {
     ind->setVal("Race", "NONE");
     ind->setVal("IsRealEmpire", "0");
     ind->setVal("IsRealEmpireOrIndependent", "0");
-    std::vector<std::string> neut;
-    for (int i = 1; i <= players; i++) neut.push_back("Empire" + std::to_string(i));
+    auto neut=emps;
     neut.push_back("RndAttackers");
     ind->setVals("Neutral", neut);
     ind->addSub("Invention states");
     root->addSub("Heroes");
     root->dirty = true;
+    return d;
+}
+
+static std::unique_ptr<Doc> newMapSettings(App* app);
+
+void App::newDoc() {
+    if (dirty && !testMode() && MessageBoxW(hMain,L"Discard unsaved changes?",L"New",MB_YESNO|MB_ICONQUESTION)!=IDYES) return;
+    auto d = testMode() ? makeNewMap(hMain,"TestMap","Tessera",{"Empire1","Empire2","Empire3"}) : newMapSettings(this);
+    if (!d) return;
     if (doc) delete doc;
-    doc = d;
-    curSys = sys;
-    sel = sys;
+    doc = d.release();
+    curSys = systems().front();
+    sel = curSys;
     selKey = nullptr;
+    selKeyOwner = nullptr;
+    frameSystem(this,curSys);
     filePath.clear();
+    sourceDir.clear();
     undo.clear();
     redo.clear();
     rebuildTree();
@@ -1956,24 +1858,25 @@ bool App::load(const std::string& p) {
         MessageBoxA(hMain, "cannot open file", "Load failed", MB_ICONERROR);
         return false;
     }
-    if (isBinaryInf(text)) {
+    const bool compiled = isBinaryInf(text);
+    if (compiled) {
         std::string tool = findInftool();
         int r = IDYES;
         if (!testMode())
             r = MessageBoxA(hMain,
                 "This level.inf is in the compiled binary format.\r\n\r\n"
-                "Convert it to text (decodes in place with inftool)?",
+                "Open a decoded copy? Save will ask where to write the text map.",
                 "Binary inf", MB_YESNO | MB_ICONQUESTION);
         if (r != IDYES) return false;
         if (tool.empty()) {
             MessageBoxA(hMain, "inftool.exe not found (expected next to the editor or in the game folder)", "Load failed", MB_ICONERROR);
             return false;
         }
-        if (!runInftool(tool, p)) {
+        text = decodeCopy(tool, p);
+        if (text.empty() || isBinaryInf(text)) {
             MessageBoxA(hMain, "inftool decode failed", "Load failed", MB_ICONERROR);
             return false;
         }
-        text = readFile(p);
     }
     Doc* nd;
     try {
@@ -1986,9 +1889,11 @@ bool App::load(const std::string& p) {
     doc = nd;
     std::vector<Sec*> sys = systems();
     curSys = sys.empty() ? nullptr : sys[0];
+    if (curSys) frameSystem(this,curSys);
     sel = nullptr;
     selKey = nullptr;
-    filePath = p;
+    filePath = compiled ? "" : p;
+    sourceDir = p.substr(0,p.find_last_of("/\\")+1);
     undo.clear();
     redo.clear();
     rebuildTree();
@@ -2008,13 +1913,13 @@ bool App::load(const std::string& p) {
 static bool showIssues(HWND h, const std::vector<Issue>& issues, const char* title) {
     if (issues.empty()) return true;
     std::string msg;
-    int errs = 0;
+    const bool errs = std::any_of(issues.begin(), issues.end(), [](const Issue& i) { return i.error; });
     for (auto& i : issues) {
+        if (errs && !i.error) continue;
         msg += std::string(i.error ? "[ERROR] " : "[warn]  ") + i.msg + "\r\n";
-        if (i.error) errs++;
         if (msg.size() > 3000) { msg += "..."; break; }
     }
-    if (testMode()) return errs == 0;
+    if (testMode()) return !errs;
     UINT flags = errs ? MB_ICONERROR : MB_ICONWARNING;
     int r = MessageBoxA(h, (msg + "\r\n" + (errs ? "Errors found - cannot continue." : "Proceed anyway?")).c_str(), title, flags | (errs ? MB_OK : MB_OKCANCEL));
     if (errs) return false;
@@ -2023,7 +1928,7 @@ static bool showIssues(HWND h, const std::vector<Issue>& issues, const char* tit
 
 bool App::save(const std::string& p) {
     if (!doc) return false;
-    flushRows(false);
+    flushRows(true);
     std::string text = doc->root->dirty ? serialize(doc) : doc->raw;
     std::vector<Issue> issues = validate(doc);
     if (!showIssues(hMain, issues, "Save validation")) return false;
@@ -2034,6 +1939,7 @@ bool App::save(const std::string& p) {
     doc->root->dirty = false;
     doc->raw = text;
     filePath = p;
+    sourceDir = p.substr(0,p.find_last_of("/\\")+1);
     dirty = false;
     updateTitle();
     updateStatus();
@@ -2052,39 +1958,64 @@ static bool fileDlg(HWND h, bool saveMode, std::string& path) {
     ofn.lpstrFilter = L"Level inf (*.inf)\0*.inf\0All files\0*.*\0";
     ofn.lpstrFile = buf;
     ofn.nMaxFile = MAX_PATH;
-    ofn.Flags = saveMode ? OFN_OVERWRITEPROMPT : (OFN_FILEMUSTEXIST | OFN_HIDEREADONLY);
+    ofn.lpstrDefExt = L"inf";
+    ofn.Flags = OFN_NOCHANGEDIR | (saveMode ? OFN_OVERWRITEPROMPT : (OFN_FILEMUSTEXIST | OFN_HIDEREADONLY));
     BOOL ok = saveMode ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
     if (!ok) return false;
     path = App::w2u(buf);
     return true;
 }
 
-void App::deploy() {
+static bool validLeaf(const std::string& s) {
+    return !s.empty() && s.back() != '.' && s.back() != ' ' &&
+        s.find_first_of("\\/:*?\"<>|") == std::string::npos &&
+        std::none_of(s.begin(), s.end(), [](unsigned char c) { return c < 32; });
+}
+
+#include "dialogs.inc"
+#include "settings.inc"
+#include "systems.inc"
+#include "galaxy.inc"
+#include "portable.inc"
+
+void App::deploy(bool sharedText, const std::string& exportParent) {
     if (!doc) return;
-    flushRows(false);
+    flushRows(true);
     std::vector<Issue> issues = validate(doc);
     if (!showIssues(hMain, issues, "Deploy validation")) return;
+    auto fail = [&](const std::string& msg) { MessageBoxA(hMain, msg.c_str(), "Deploy failed", MB_ICONERROR); };
     std::string gd = w2u(kGameDir);
     std::string name = doc->root->val("MultiPlayerName");
-    if (name.empty()) {
-        MessageBoxA(hMain, "MultiPlayerName is empty", "Deploy", MB_ICONERROR);
-        return;
-    }
     std::string script = doc->root->val("Script");
-    if (script.empty()) script = name + ".scp";
-    std::string folder = gd + "\\Game_Inf\\Levels\\Level Multiplayer " + name;
+    if (!validLeaf(name)) return fail("Choose a map name valid for a Windows folder.");
+    if (!validLeaf(script) || script.size() <= 4 || lower(script.substr(script.size() - 4)) != ".scp")
+        return fail("Script must be a .scp file name without a directory.");
+    bool exporting=!exportParent.empty();
+    std::string folder = (exporting?exportParent:gd + "\\Game_Inf\\Levels") + "\\Level Multiplayer " + name;
+    if (exporting && GetFileAttributesW(u2w(folder).c_str())!=INVALID_FILE_ATTRIBUTES)
+        return fail("Choose a folder that does not already contain this map: " + folder);
     std::wstring wf = u2w(folder);
-    CreateDirectoryW(wf.c_str(), nullptr);
-    std::string text = doc->root->dirty ? serialize(doc) : doc->raw;
-    std::string actions;
-    actions += "Write level.inf -> " + folder + "\\level.inf\r\n";
+    std::string text, why;
+    Doc output;
+    auto replacement=std::unique_ptr<Sec>(doc->root->clone());
+    delete output.root; output.root=replacement.release();
+    if (!prepareMapText(this,&output,sharedText,why)) return fail(why);
+    text=serialize(&output);
+    std::string level = folder + "\\level.inf";
+    std::string actions = (fileExists(level) ? "Replace " : "Create ") + level + "\r\n";
+    if (!sharedText) actions+="Portable text: only this map folder will be written.\r\n";
     std::string friendsDir = gd + "\\Game_Inf\\Levels\\Level Multiplayer Friends";
     std::string srcScp = friendsDir + "\\friends.scp";
+    if (!sourceDir.empty() && fileExists(sourceDir+script)) srcScp=sourceDir+script;
+    else if (fileExists(gd+"\\Game_Inf\\Levels\\Level Multiplayer "+name+"\\"+script))
+        srcScp=gd+"\\Game_Inf\\Levels\\Level Multiplayer "+name+"\\"+script;
     std::string dstScp = folder + "\\" + script;
-    bool needScp = !fileExists(dstScp);
-    if (needScp) {
-        if (fileExists(srcScp)) actions += "Copy friends.scp -> " + script + "\r\n";
-        else actions += "WARNING: no script template found, .scp will be missing\r\n";
+    std::vector<std::pair<std::string, std::string>> copies;
+    if (!fileExists(dstScp)) {
+        if (!fileExists(srcScp)) return fail("Missing script template: " + srcScp);
+        if (srcScp==friendsDir+"\\friends.scp" && lower(script)!="friends.scp") actions+="Script missing: using the Friends template.\r\n";
+        actions += "Copy " + srcScp + " -> " + script + "\r\n";
+        copies.emplace_back(srcScp, dstScp);
     }
     std::string grdTpl;
     {
@@ -2095,78 +2026,121 @@ void App::deploy() {
             FindClose(h);
         }
     }
-    std::vector<std::string> missingGrd;
     for (Sec* s : systems()) {
         std::string nm = shortSys(s->name);
-        if (!fileExists(folder + "\\" + nm + " system.grd")) missingGrd.push_back(nm);
-    }
-    if (!missingGrd.empty()) {
-        if (grdTpl.empty()) actions += "WARNING: no .grd template found\r\n";
-        else for (auto& nm : missingGrd) actions += "Copy .grd -> " + nm + " system.grd\r\n";
+        if (!validLeaf(nm)) return fail("Invalid system name: " + s->name);
+        std::string dst = folder + "\\" + nm + " system.grd";
+        if (fileExists(dst)) continue;
+        std::string src=!sourceDir.empty() && fileExists(sourceDir+nm+" system.grd") ? sourceDir+nm+" system.grd" : grdTpl;
+        if (src.empty()) return fail("Missing grid template in " + friendsDir);
+        actions += "Copy .grd -> " + nm + " system.grd\r\n";
+        copies.emplace_back(src, dst);
     }
     std::string descKey;
     {
-        std::string dv = doc->root->val("MultiPlayerDesc");
+        std::string dv = output.root->val("MultiPlayerDesc");
         if (dv.rfind("#i", 0) == 0 && dv.size() > 2 && dv.back() == '#')
             descKey = dv.substr(2, dv.size() - 3);
     }
-    bool needGT = false;
-    if (!descKey.empty()) {
-        std::string en = readFile(gd + "\\Game_Inf\\GameText\\English\\GAMETEXT_NEW_E.txt");
-        std::string de = readFile(gd + "\\Game_Inf\\GameText\\German\\GAMETEXT_NEW_G.txt");
-        if (en.find("[" + descKey + "]") == std::string::npos) {
-            needGT = true;
-            actions += "GameText: add key [" + descKey + "] (EN";
-            if (de.find("[" + descKey + "]") == std::string::npos) actions += " + DE";
-            actions += ")\r\n";
+    struct Table { std::string path, before, after; };
+    std::vector<Table> tables;
+    if (sharedText && !descKey.empty()) {
+        bool foundTable = false;
+        for (auto suffix : {"English\\GAMETEXT_NEW_E.txt", "German\\GAMETEXT_NEW_G.txt"}) {
+            std::string path = gd + "\\Game_Inf\\GameText\\" + suffix;
+            if (!fileExists(path)) continue;
+            foundTable = true;
+            std::string old = readFile(path);
+            if (old.empty()) return fail("Cannot read " + path);
+            bool german = suffix[0] == 'G';
+            std::string desc = descriptionDraft(doc->root, german);
+            if (desc.empty() && german) desc = descriptionDraft(doc->root, false);
+            if (desc.empty()) desc = name;
+            if (old.find("[" + descKey + "]") != std::string::npos) {
+                if (descKey.rfind("MULTIDESC_HMAP_", 0) == 0 && tableLine(old, descKey) != desc)
+                    return fail("This description key already has different text. Edit the description in General settings.");
+                continue;
+            }
+            std::string updated = old;
+            if (updated.back() != '\n') updated += "\r\n";
+            updated += "[" + descKey + "]\r\n" + desc + "\r\n";
+            tables.push_back({path, old, updated});
+            actions += "Add [" + descKey + "] to " + suffix + "\r\n";
         }
+        if (!foundTable) actions += "No English or German GameText table found; description key skipped.\r\n";
     }
-    int r = MessageBoxA(hMain, (actions + "\r\nProceed?").c_str(), "Deploy to game", MB_YESNO | MB_ICONQUESTION);
+    int r = MessageBoxA(hMain, (actions + "\r\nProceed?").c_str(), exporting ? "Export portable folder" : "Deploy to game", MB_YESNO | MB_ICONQUESTION);
     if (r != IDYES) return;
-    if (!writeFile(folder + "\\level.inf", text)) {
-        MessageBoxA(hMain, "cannot write level.inf", "Deploy", MB_ICONERROR);
-        return;
+    bool created = CreateDirectoryW(wf.c_str(), nullptr) != 0;
+    if (!created && (exporting || GetLastError() != ERROR_ALREADY_EXISTS)) return fail("Cannot create " + folder);
+    // The game discovers maps by level.inf. Publish that file last, after all dependencies succeed.
+    size_t copied = 0, changed = 0;
+    auto rollback = [&](std::string msg) {
+        while (changed) {
+            const Table& t = tables[--changed];
+            if (readFile(t.path) != t.after || !writeFile(t.path, t.before)) msg += "\r\nCheck " + t.path;
+        }
+        while (copied) {
+            auto& dst = copies[--copied].second;
+            if (!DeleteFileW(u2w(dst).c_str())) msg += "\r\nCould not remove " + dst;
+        }
+        if (created) RemoveDirectoryW(wf.c_str());
+        fail(msg);
+    };
+    for (const auto& copy : copies) {
+        if (!CopyFileW(u2w(copy.first).c_str(), u2w(copy.second).c_str(), TRUE))
+            return rollback("Cannot copy " + copy.first + " to " + copy.second);
+        ++copied;
     }
-    if (needScp && fileExists(srcScp)) CopyFileW(u2w(srcScp).c_str(), u2w(dstScp).c_str(), FALSE);
-    if (!missingGrd.empty() && !grdTpl.empty())
-        for (auto& nm : missingGrd) CopyFileW(u2w(grdTpl).c_str(), u2w(folder + "\\" + nm + " system.grd").c_str(), FALSE);
-    if (needGT) {
-        std::string key = descKey;
-        auto addKey = [&](const std::string& path) {
-            std::string c = readFile(path);
-            if (c.empty() || c.find("[" + key + "]") != std::string::npos) return;
-            if (!c.empty() && c.back() != '\n') c += "\r\n";
-            c += "[" + key + "]\r\n" + name + "\r\n";
-            writeFile(path, c);
-        };
-        addKey(gd + "\\Game_Inf\\GameText\\English\\GAMETEXT_NEW_E.txt");
-        addKey(gd + "\\Game_Inf\\GameText\\German\\GAMETEXT_NEW_G.txt");
+    for (const Table& t : tables) {
+        if (readFile(t.path) != t.before || !writeFile(t.path, t.after))
+            return rollback("Cannot safely update " + t.path);
+        ++changed;
     }
-    MessageBoxA(hMain, ("Deployed to " + folder).c_str(), "Deploy", MB_OK | MB_ICONINFORMATION);
+    if (!writeFile(level, text)) return rollback("Cannot write " + level);
+    MessageBoxA(hMain, ((exporting?"Exported to ":"Deployed to ") + folder).c_str(), "Map editor", MB_OK | MB_ICONINFORMATION);
+}
+
+#include "underlay.inc"
+
+static void drawRock(Gdiplus::Graphics& g, float x, float y, float r, Gdiplus::Brush& fill, Gdiplus::Pen& edge) {
+    Gdiplus::PointF rock[]={{x-r,y-.18f*r},{x-.48f*r,y-.92f*r},{x+.36f*r,y-.78f*r},
+        {x+r,y-.08f*r},{x+.63f*r,y+.74f*r},{x-.15f*r,y+r},{x-.86f*r,y+.48f*r}};
+    g.FillPolygon(&fill,rock,ARRAYSIZE(rock));
+    g.DrawPolygon(&edge,rock,ARRAYSIZE(rock));
 }
 
 static void paintCanvas(App* a, HDC dc) {
     RECT rc;
     GetClientRect(a->hCanvas, &rc);
     int w = rc.right, h = rc.bottom;
+    if (w<=0 || h<=0) return;
     HDC mem = CreateCompatibleDC(dc);
     HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
     HGDIOBJ oldBmp = SelectObject(mem, bmp);
-    HBRUSH bg = CreateSolidBrush(RGB(10, 14, 22));
-    FillRect(mem, &rc, bg);
-    DeleteObject(bg);
+    static SkyUnderlay sky;
+    bool hasSky=sky.draw(mem,w,h,skyNumber(a));
+    if (!hasSky) {
+        HBRUSH bg = CreateSolidBrush(RGB(10, 14, 22));
+        FillRect(mem, &rc, bg);
+        DeleteObject(bg);
+    }
     double zoom = a->zoom;
-    double cx = a->panX, cy = a->panY;
-    auto wx = [&](double x) { return (int)((x - cx) * zoom + w / 2.0); };
-    auto wy = [&](double y) { return (int)((cy - y) * zoom + h / 2.0); };
+    const auto center = toView(*a,a->panX,a->panY);
+    auto wx = [&](double x) { return (int)((x - center.x) * zoom + w / 2.0); };
+    auto wy = [&](double y) { return (int)((center.y - y) * zoom + h / 2.0); };
+    auto project = [&](const Ent& e) {
+        auto p = toView(*a,e.x,e.y);
+        return POINT{wx(p.x),wy(p.y)};
+    };
     int step = 20000;
     for (int s : {1000, 2000, 5000, 10000, 20000, 50000})
         if (s * zoom >= 34) { step = s; break; }
-    HPEN gridPen = CreatePen(PS_SOLID, 1, RGB(28, 36, 52));
-    HPEN axisPen = CreatePen(PS_SOLID, 1, RGB(52, 66, 96));
+    HPEN gridPen = CreatePen(PS_SOLID, 1, hasSky?RGB(52,63,82):RGB(28,36,52));
+    HPEN axisPen = CreatePen(PS_SOLID, 1, hasSky?RGB(88,106,140):RGB(52,66,96));
     HGDIOBJ oldPen = SelectObject(mem, gridPen);
-    double x0 = cx - w / 2.0 / zoom, x1 = cx + w / 2.0 / zoom;
-    double y0 = cy - h / 2.0 / zoom, y1 = cy + h / 2.0 / zoom;
+    double x0 = center.x - w / 2.0 / zoom, x1 = center.x + w / 2.0 / zoom;
+    double y0 = center.y - h / 2.0 / zoom, y1 = center.y + h / 2.0 / zoom;
     for (double x = floor(x0 / step) * step; x <= x1; x += step) {
         if (fabs(x) < step / 2) continue;
         MoveToEx(mem, wx(x), 0, nullptr);
@@ -2186,22 +2160,12 @@ static void paintCanvas(App* a, HDC dc) {
     DeleteObject(gridPen);
     DeleteObject(axisPen);
     std::vector<Ent> ents;
-    if (!a->doc || !a->curSys) {
+    if (!a->curSys) {
         SetBkMode(mem, TRANSPARENT);
-        LOGFONTW lf = {};
-        int fontH = -24;
-        if (a->hFont && GetObjectW(a->hFont, sizeof(lf), &lf)) fontH = lf.lfHeight * 2;
-        HFONT big = CreateFontW(fontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-        HGDIOBJ of = SelectObject(mem, big);
-        SetTextColor(mem, RGB(110, 124, 150));
-        RECT tr = rc;
-        tr.top += rc.bottom / 2 - 60;
-        DrawTextW(mem, L"No map loaded", -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        tr.top += 30;
-        DrawTextW(mem, L"File > New map (Ctrl+N)  or  Open (Ctrl+O)", -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        HGDIOBJ of = SelectObject(mem, a->hFont);
+        SetTextColor(mem, RGB(171,192,216));
+        if (a->doc) DrawTextW(mem,L"Add a system from Map > Systems.",-1,&rc,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         SelectObject(mem, of);
-        DeleteObject(big);
         BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
         SelectObject(mem, oldBmp);
         DeleteObject(bmp);
@@ -2209,90 +2173,113 @@ static void paintCanvas(App* a, HDC dc) {
         return;
     }
     a->collectEnts(a->curSys, ents);
+    // Keep units visible over planet discs, regardless of their order in the level.
+    std::stable_partition(ents.begin(),ents.end(),[](const Ent& e){ return !unitMarker(e.base); });
     std::string sunId = a->curSys ? a->curSys->val("Sun") : "";
     Ent* sun = nullptr;
-    for (auto& e : ents) if (e.id == sunId) sun = &e;
-    if (sun) {
-        HPEN zp = CreatePen(PS_SOLID, 1, RGB(70, 52, 40));
-        HGDIOBJ oldZp = SelectObject(mem, zp);
-        HGDIOBJ ob = SelectObject(mem, GetStockObject(HOLLOW_BRUSH));
-        int r = (int)(10000.0 * zoom);
-        if (r > 6) Ellipse(mem, wx(sun->x) - r, wy(sun->y) - r, wx(sun->x) + r, wy(sun->y) + r);
-        SelectObject(mem, ob);
-        SelectObject(mem, oldZp);
-        DeleteObject(zp);
+    for (auto& e : ents) if (e.base.find("Sun") != std::string::npos && lower(e.id) == lower(sunId)) sun = &e;
+    initDrawing();
+    {
+        using namespace Gdiplus;
+        Graphics g(mem);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
+        if (sun) {
+            float r=(float)(10000*zoom);
+            Pen heat(Color(155,154,93,48),1.f);
+            auto p=project(*sun);
+            g.DrawEllipse(&heat,p.x-r,p.y-r,2*r,2*r);
+        }
+        Pen selection(Color(255,232,96),1.8f);
+        Pen outline(Color(9,15,24),1.4f);
+        Pen oreEdge(Color(255,194,89),1.6f);
+        SolidBrush ore(Color(255,215,127));
+        SolidBrush oreCore(Color(65,50,35));
+        for (auto& e:ents) {
+            const auto& b=e.base;
+            auto p=project(e);
+            float r=(float)displayRadius(e,zoom),x=(float)p.x,y=(float)p.y;
+            if (!r || x+r < -10 || y+r < -10 || x-r>w+10 || y-r>h+10) continue;
+            COLORREF col=ownerColor(e.owner);
+            if (b.find("Sun")!=std::string::npos) col=b=="BlueSun"?RGB(124,198,255):b=="Sun"?RGB(255,202,80):RGB(255,112,76);
+            if (b=="JumpNode") col=linkColor(e.sec);
+            if (ringBase(b)) col=b=="Ring_blue"?RGB(107,178,227):b=="Ring_viola"?RGB(185,138,224):RGB(211,180,138);
+            Pen line(ink(col),1.65f);
+            SolidBrush fill(ink(col));
+            if (unitMarker(b)) {
+                PointF tri[]={{x,y-r},{x-r,y+.8f*r},{x+r,y+.8f*r}};
+                g.FillPolygon(&fill,tri,3);
+                g.DrawPolygon(&outline,tri,3);
+            } else if (b.rfind("Wreck",0)==0) {
+                g.DrawLine(&line,x-r,y-r,x+r,y+r); g.DrawLine(&line,x-r,y+r,x+r,y-r);
+            } else if (b.rfind("MineableAsteroid",0)==0) {
+                drawRock(g,x,y,r,oreCore,oreEdge);
+                g.FillEllipse(&ore,x-2.f,y-2.f,4.f,4.f);
+            } else if (asteroidBase(b)) {
+                drawRock(g,x,y,r,fill,outline);
+            } else if (b.rfind("MicroAsteroids",0)==0) {
+                drawRock(g,x-5,y+2,5,fill,outline);
+                drawRock(g,x+3,y-5,4,fill,outline);
+                drawRock(g,x+6,y+5,3,fill,outline);
+            } else if (ringBase(b) || b.rfind("Cloud",0)==0 || b=="Nebulae") {
+                g.DrawEllipse(&line,x-r,y-r,2*r,2*r);
+                if (ringBase(b) && r>10) {
+                    float t=r-3; line.SetWidth(.8f); g.DrawEllipse(&line,x-t,y-t,2*t,2*t);
+                }
+            } else {
+                g.FillEllipse(&fill,x-r,y-r,2*r,2*r);
+                if (b=="JumpNode") g.DrawEllipse(&line,x-r-4,y-r-4,2*r+8,2*r+8);
+            }
+            if (a->sel==e.sec) g.DrawEllipse(&selection,x-r-6,y-r-6,2*r+12,2*r+12);
+        }
     }
-    HFONT small = CreateFontW(-9, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    HGDIOBJ oldFont = SelectObject(mem, small);
-    SetBkMode(mem, TRANSPARENT);
-    for (auto& e : ents) {
-        std::string b = e.base;
-        if (b.find("Background") == 0 || b == "HyperSpaceBack") continue;
-        int r = glyphR(b);
-        int px = wx(e.x), py = wy(e.y);
-        COLORREF col = ownerColor(e.owner);
-        if (b.find("Sun") != std::string::npos) col = RGB(255, 200, 60);
-        HPEN pen = CreatePen(PS_SOLID, 2, col);
-        HBRUSH br = CreateSolidBrush(col);
-        HGDIOBJ op = SelectObject(mem, pen);
-        HGDIOBJ ob = SelectObject(mem, br);
-        if (b == "JumpNode") {
-            COLORREF rc2 = routeColor(e.name);
-            SelectObject(mem, op);
-            SelectObject(mem, ob);
-            DeleteObject(pen);
-            DeleteObject(br);
-            pen = CreatePen(PS_SOLID, 2, rc2);
-            br = CreateSolidBrush(rc2);
-            op = SelectObject(mem, pen);
-            ob = SelectObject(mem, br);
-            Ellipse(mem, px - r, py - r, px + r, py + r);
-            SelectObject(mem, GetStockObject(NULL_BRUSH));
-            Ellipse(mem, px - r - 4, py - r - 4, px + r + 4, py + r + 4);
-        } else if (b.rfind("MicroAsteroids", 0) == 0) {
-            SelectObject(mem, GetStockObject(HOLLOW_BRUSH));
-            Ellipse(mem, px - r, py - r, px + r, py + r);
-        } else if (b.rfind("Ring_", 0) == 0 || b == "SaturnRing" || b.rfind("Cloud", 0) == 0 || b == "Nebulae") {
-            SelectObject(mem, GetStockObject(HOLLOW_BRUSH));
-            Ellipse(mem, px - r, py - r, px + r, py + r);
-        } else if (b.rfind("Wreck", 0) == 0) {
-            SelectObject(mem, GetStockObject(HOLLOW_BRUSH));
-            MoveToEx(mem, px - r, py - r, nullptr);
-            LineTo(mem, px + r, py + r);
-            MoveToEx(mem, px - r, py + r, nullptr);
-            LineTo(mem, px + r, py - r);
-        } else if (b.rfind("MineableAsteroid", 0) == 0) {
-            POINT tri[3] = {{px, py - r}, {px - r, py + r}, {px + r, py + r}};
-            Polygon(mem, tri, 3);
-        } else {
-            Ellipse(mem, px - r, py - r, px + r, py + r);
+    HGDIOBJ oldFont=SelectObject(mem,a->hFont);
+    SetBkMode(mem,TRANSPARENT);
+    // Keep labels legible on close pairs (e.g. Brongul's sun and jump node).
+    std::vector<RECT> occupied;
+    for (const auto& e:ents) {
+        auto p=project(e);
+        int r=(int)ceil(displayRadius(e,zoom));
+        if (r>0) occupied.push_back({p.x-r,p.y-r,p.x+r,p.y+r});
+    }
+    for (bool selected:{true,false})
+    for (const auto& e:ents) {
+        if ((a->sel==e.sec)!=selected) continue;
+        if (e.base!="JumpNode" && e.base!="Planet" && e.base!="PlanetMoon" && e.base.find("Sun")==std::string::npos) continue;
+        std::wstring text=App::u2w(e.name.empty() || e.name=="0" ? e.id : e.name);
+        auto p=project(e);
+        if (!PtInRect(&rc,p)) continue;
+        SIZE size{};
+        GetTextExtentPoint32W(mem,text.data(),(int)text.size(),&size);
+        double extent=std::max(displayRadius(e,zoom),e.labelExtentPx);
+        int gap=(int)ceil(extent)+7;
+        POINT candidates[]={{p.x+gap,p.y-size.cy/2},{p.x-gap-size.cx,p.y-size.cy/2},
+                            {p.x-size.cx/2,p.y-gap-size.cy},{p.x-size.cx/2,p.y+gap}};
+        RECT label{};
+        for (POINT q:candidates) {
+            RECT box{q.x,q.y,q.x+size.cx,q.y+size.cy};
+            if (box.left<2 || box.top<2 || box.right>w-2 || box.bottom>h-2) continue;
+            if (std::none_of(occupied.begin(),occupied.end(),[&](const RECT& other){
+                RECT overlap; return IntersectRect(&overlap,&box,&other)!=FALSE;
+            })) { label=box; break; }
         }
-        SelectObject(mem, op);
-        SelectObject(mem, ob);
-        DeleteObject(pen);
-        DeleteObject(br);
-        if (a->sel == e.sec) {
-            HPEN spen = CreatePen(PS_SOLID, 2, RGB(255, 230, 40));
-            HGDIOBJ sop = SelectObject(mem, spen);
-            HGDIOBJ sob = SelectObject(mem, GetStockObject(HOLLOW_BRUSH));
-            Ellipse(mem, px - r - 6, py - r - 6, px + r + 6, py + r + 6);
-            SelectObject(mem, sop);
-            SelectObject(mem, sob);
-            DeleteObject(spen);
+        if (IsRectEmpty(&label)) {
+            if (!selected) continue;
+            LONG left=std::clamp(candidates[0].x,0L,std::max(0L,w-size.cx));
+            LONG top=std::clamp(candidates[0].y,0L,std::max(0L,h-size.cy));
+            label={left,top,left+size.cx,top+size.cy};
         }
-        std::string lbl = e.name.empty() || e.name == "0" ? e.id : e.name;
-        if (b == "JumpNode" || b == "Planet" || b == "PlanetMoon" || b.find("Sun") != std::string::npos) {
-            SetTextColor(mem, RGB(200, 210, 230));
-            TextOutA(mem, px + r + 3, py - 6, lbl.c_str(), (int)lbl.size());
-        }
+        int x=label.left,y=label.top;
+        InflateRect(&label,3,1); occupied.push_back(label);
+        SetTextColor(mem,RGB(6,10,17)); TextOutW(mem,x+1,y+1,text.data(),(int)text.size());
+        SetTextColor(mem,a->sel==e.sec?RGB(255,235,150):RGB(204,218,235));
+        TextOutW(mem,x,y,text.data(),(int)text.size());
     }
     char info[128];
-    snprintf(info, sizeof(info), "zoom %.4f   x=%.0f y=%.0f", zoom, cx, cy);
-    SetTextColor(mem, RGB(90, 100, 120));
+    snprintf(info, sizeof(info), "Zoom: %s   x=%.0f y=%.0f", zoomText(zoom).c_str(), a->panX, a->panY);
+    SetTextColor(mem, RGB(158, 179, 205));
     TextOutA(mem, 8, 8, info, (int)strlen(info));
     SelectObject(mem, oldFont);
-    DeleteObject(small);
     BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
     SelectObject(mem, oldBmp);
     DeleteObject(bmp);
@@ -2301,7 +2288,38 @@ static void paintCanvas(App* a, HDC dc) {
 
 static LRESULT CALLBACK canvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     App* a = g_app;
+    if (!a->doc) {
+        if (m==WM_SETCURSOR && LOWORD(l)==HTCLIENT) {
+            SetCursor(LoadCursorW(nullptr,IDC_ARROW)); return TRUE;
+        }
+        if (m>=WM_MOUSEFIRST && m<=WM_MOUSELAST) return 0;
+    }
     switch (m) {
+    case WM_CREATE: {
+        HWND toggle=CreateWindowExW(0,L"BUTTON",L"90\u00b0 CW: Off",
+            WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX|BS_PUSHLIKE,
+            0,0,0,0,h,(HMENU)IDC_ROTATE_VIEW,a->inst,nullptr);
+        SendMessageW(toggle,WM_SETFONT,(WPARAM)a->hFont,TRUE);
+        return 0;
+    }
+    case WM_SIZE: {
+        HWND toggle=GetDlgItem(h,IDC_ROTATE_VIEW);
+        SIZE size{};
+        SendMessageW(toggle,BCM_GETIDEALSIZE,0,(LPARAM)&size);
+        int height=std::max(28L,size.cy+4);
+        MoveWindow(toggle,10,std::max(0,HIWORD(l)-height-10),std::max(108L,size.cx+12),height,TRUE);
+        return 0;
+    }
+    case WM_COMMAND:
+        if (LOWORD(w)==IDC_ROTATE_VIEW && HIWORD(w)==BN_CLICKED) {
+            HWND toggle=(HWND)l;
+            a->rotateCW=Button_GetCheck(toggle)==BST_CHECKED;
+            SetWindowTextW(toggle,a->rotateCW?L"90\u00b0 CW: On":L"90\u00b0 CW: Off");
+            SetFocus(h);
+            InvalidateRect(h,nullptr,FALSE);
+            return 0;
+        }
+        break;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
@@ -2317,10 +2335,10 @@ static LRESULT CALLBACK canvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         POINT pt = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         Sec* e = a->pickEntity(ents, pt);
         if (e) {
-            a->selectSec(e);
+            if (a->sel != e) a->selectSec(e);
             a->drag = 1;
         } else {
-            if (a->curSys) a->selectSec(a->curSys);
+            // Defer the empty-space click until release. A pan is view-only.
             a->drag = 2;
         }
         a->dragMoved = false;
@@ -2331,13 +2349,13 @@ static LRESULT CALLBACK canvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSEMOVE: {
         if (!a->drag) return 0;
         POINT pt = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        if (pt.x==a->last.x && pt.y==a->last.y) return 0;
+        auto [dx,dy]=fromView(*a,(pt.x-a->last.x)/a->zoom,(a->last.y-pt.y)/a->zoom);
         if (a->drag == 1 && a->sel && a->sel->hasKey("Base")) {
-            if (!a->dragMoved && (pt.x != a->last.x || pt.y != a->last.y)) {
+            if (!a->dragMoved) {
                 a->pushUndo();
                 a->dragMoved = true;
             }
-            double dx = (pt.x - a->last.x) / a->zoom;
-            double dy = -(pt.y - a->last.y) / a->zoom;
             std::vector<std::string> p = a->sel->vals("Pos");
             if (p.size() >= 3) {
                 double x = atof(p[0].c_str()) + dx, y = atof(p[1].c_str()) + dy;
@@ -2347,8 +2365,9 @@ static LRESULT CALLBACK canvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 UpdateWindow(h);
             }
         } else if (a->drag == 2) {
-            a->panX -= (pt.x - a->last.x) / a->zoom;
-            a->panY += (pt.y - a->last.y) / a->zoom;
+            a->dragMoved = true;
+            a->panX -= (float)dx;
+            a->panY -= (float)dy;
             a->refreshCanvas();
             UpdateWindow(h);
         }
@@ -2356,19 +2375,21 @@ static LRESULT CALLBACK canvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_LBUTTONUP:
-    case WM_RBUTTONUP:
         if (a->drag) {
+            bool selectSystem = a->drag==2 && !a->dragMoved && a->curSys && a->sel!=a->curSys;
             a->drag = 0;
             ReleaseCapture();
-            a->updateStatus();
+            if (selectSystem) a->selectSec(a->curSys);
         }
+        return 0;
+    case WM_CAPTURECHANGED:
+        a->drag = 0;
         return 0;
     case WM_RBUTTONDOWN: {
         POINT pt = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        RECT rc;
-        GetClientRect(h, &rc);
-        a->clickX = a->panX + (pt.x - rc.right / 2.0) / a->zoom;
-        a->clickY = a->panY - (pt.y - rc.bottom / 2.0) / a->zoom;
+        auto world=canvasToWorld(*a,pt);
+        a->clickX = world.x;
+        a->clickY = world.y;
         a->clickCreate = true;
         if (testMode()) return 0;
         HMENU m = CreatePopupMenu();
@@ -2389,12 +2410,14 @@ static LRESULT CALLBACK canvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSEWHEEL: {
-        int delta = (short)HIWORD(w);
-        if (GetKeyState(VK_SHIFT) & 0x8000) {
+        int delta = GET_WHEEL_DELTA_WPARAM(w);
+        if (!delta) return 0;
+        if (GET_KEYSTATE_WPARAM(w) & MK_SHIFT) {
             if (a->sel && a->sel->hasKey("Base")) {
                 std::vector<std::string> p = a->sel->vals("Pos");
                 if (p.size() >= 3) {
                     double z = atof(p[2].c_str()) + (delta > 0 ? 1000 : -1000);
+                    a->pushUndo();
                     a->sel->setVals("Pos", {p[0], p[1], fmtN(z)});
                     a->syncRows();
                     a->refreshCanvas();
@@ -2402,9 +2425,18 @@ static LRESULT CALLBACK canvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 }
             }
         } else {
-            a->zoom *= (float)pow(1.15, delta / 120.0);
-            if (a->zoom < 0.0005f) a->zoom = 0.0005f;
-            if (a->zoom > 2.0f) a->zoom = 2.0f;
+            POINT cursor{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            RECT rc{};
+            GetClientRect(h,&rc);
+            if (!ScreenToClient(h,&cursor) || !PtInRect(&rc,cursor)) return 0;
+            float next=std::clamp(a->zoom*(float)pow(1.15,delta/(double)WHEEL_DELTA),0.0005f,2.0f);
+            if (next==a->zoom) return 0;
+            // Compensate in world space so both canvas orientations keep the cursor anchored.
+            auto anchor=canvasToWorld(*a,cursor);
+            a->zoom=next;
+            auto after=canvasToWorld(*a,cursor);
+            a->panX+=anchor.x-after.x;
+            a->panY+=anchor.y-after.y;
             a->refreshCanvas();
             UpdateWindow(h);
             a->updateStatus();
@@ -2424,12 +2456,9 @@ static LRESULT CALLBACK canvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (p.size() >= 3) {
                 double step = 500.0 / (a->zoom > 0.1 ? a->zoom * 20 : 1);
                 double x = atof(p[0].c_str()), y = atof(p[1].c_str());
-                if (w == VK_LEFT) x -= step;
-                if (w == VK_RIGHT) x += step;
-                if (w == VK_UP) y += step;
-                if (w == VK_DOWN) y -= step;
+                auto move=fromView(*a,step*((w==VK_RIGHT)-(w==VK_LEFT)),step*((w==VK_UP)-(w==VK_DOWN)));
                 a->pushUndo();
-                a->sel->setVals("Pos", {fmtN(x), fmtN(y), p[2]});
+                a->sel->setVals("Pos", {fmtN(x+move.x), fmtN(y+move.y), p[2]});
                 a->syncRows();
                 a->refreshCanvas();
                 a->updateStatus();
@@ -2442,7 +2471,55 @@ static LRESULT CALLBACK canvasProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+static void layoutInspector(App* a, int scroll) {
+    RECT rc{}; GetClientRect(a->hIns,&rc);
+    int content=48+(int)a->rows.size()*30;
+    SCROLLINFO info{sizeof(info),SIF_RANGE|SIF_PAGE|SIF_POS,0,content-1,(UINT)rc.bottom,scroll,0};
+    SetScrollInfo(a->hIns,SB_VERT,&info,TRUE);
+    a->scrollY=GetScrollPos(a->hIns,SB_VERT);
+    GetClientRect(a->hIns,&rc);
+    int y=7-a->scrollY, right=rc.right-10;
+    int field=std::min(155L,rc.right*40/100);
+    // Moving controls one by one with MoveWindow(TRUE) copied parts of other
+    // labels into the new rows. Repaint the final layout, including the gaps.
+    auto place=[&](HWND child,int x,int width,int height) {
+        SetWindowPos(child,nullptr,x,y,std::max(0,width),height,
+                     SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOREDRAW|SWP_NOCOPYBITS);
+    };
+    place(a->lblInfo,10,right-10,25);
+    y+=31;
+    for (auto& r:a->rows) {
+        place(r.lbl,10,field-16,26);
+        place(r.ed,field,right-field-30-(r.aux?30:0),26);
+        if (r.aux) place(r.aux,right-56,26,26);
+        place(r.del,right-26,26,26);
+        y+=30;
+    }
+    RedrawWindow(a->hIns,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_FRAME|RDW_ALLCHILDREN);
+}
+
+#include "reports.inc"
+
 static LRESULT CALLBACK insProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    App* a=g_app;
+    if (a && h==a->hIns && (m==WM_SIZE || m==WM_MOUSEWHEEL || (m==WM_VSCROLL && !l))) {
+        int p=a->scrollY;
+        if (m==WM_MOUSEWHEEL) p-=GET_WHEEL_DELTA_WPARAM(w)*84/WHEEL_DELTA;
+        if (m==WM_VSCROLL) {
+            RECT rc{}; GetClientRect(h,&rc);
+            switch (LOWORD(w)) {
+                case SB_LINEUP: p-=30; break;
+                case SB_LINEDOWN: p+=30; break;
+                case SB_PAGEUP: p-=rc.bottom; break;
+                case SB_PAGEDOWN: p+=rc.bottom; break;
+                case SB_THUMBTRACK: case SB_THUMBPOSITION: p=HIWORD(w); break;
+                case SB_TOP: p=0; break;
+                case SB_BOTTOM: p=INT_MAX; break;
+            }
+        }
+        layoutInspector(a,p);
+        return 0;
+    }
     if (m == WM_COMMAND) {
         HWND main = GetParent(h);
         if (main) SendMessageW(main, WM_COMMAND, w, l);
@@ -2491,9 +2568,8 @@ static void showTreeMenu(App* a, HWND h) {
         AppendMenuW(menu, MF_STRING, IDM_T_EXPAND, L"&Expand children");
         AppendMenuW(menu, MF_STRING, IDM_T_COLLAPSE, L"&Collapse children");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        bool prot = false;
         TRef* r = a->t2o.count(hit) ? &a->t2o[hit] : nullptr;
-        if (r && r->kind == 0) prot = isProtected((Sec*)r->p);
+        bool prot = !r || r->kind != 0 || isProtected((Sec*)r->p);
         AppendMenuW(menu, MF_STRING | (prot ? MF_GRAYED : 0), IDM_T_DEL, L"&Delete");
     }
     TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, a->hMain, nullptr);
@@ -2525,11 +2601,47 @@ static LRESULT CALLBACK treeProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return CallWindowProcW(g_oldTreeProc, h, m, w, l);
 }
 
+static std::wstring placementFile(bool create) {
+    wchar_t local[MAX_PATH];
+    DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",local,ARRAYSIZE(local));
+    if (!n || n>=ARRAYSIZE(local) || testMode()) return {};
+    std::wstring dir=std::wstring(local)+L"\\Haegemonia";
+    if (create && !CreateDirectoryW(dir.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS) return {};
+    return dir+L"\\MapEditor.ini";
+}
+
+static void savePlacement(HWND h) {
+    WINDOWPLACEMENT wp{sizeof(wp)};
+    if (!GetWindowPlacement(h,&wp)) return;
+    // Keep the normal restore rectangle even when closing from the taskbar.
+    bool maximized=IsZoomed(h) || (IsIconic(h) && (wp.flags&WPF_RESTORETOMAXIMIZED));
+    wp.showCmd=maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    wp.flags=0;
+    auto file=placementFile(true);
+    if (!file.empty()) WritePrivateProfileStructW(L"Window",L"Placement",&wp,sizeof(wp),file.c_str());
+}
+
+static bool restorePlacement(HWND h) {
+    auto file=placementFile(false);
+    WINDOWPLACEMENT wp{};
+    if (file.empty() || !GetPrivateProfileStructW(L"Window",L"Placement",&wp,sizeof(wp),file.c_str()) ||
+        wp.length!=sizeof(wp) || IsRectEmpty(&wp.rcNormalPosition) ||
+        (wp.showCmd!=SW_SHOWNORMAL && wp.showCmd!=SW_SHOWMAXIMIZED)) return false;
+    // Use the matching workspace-coordinate API so the taskbar doesn't shift the
+    // window on every restart. Windows relocates placements on missing monitors.
+    return SetWindowPlacement(h,&wp)!=FALSE;
+}
+
 static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     App* a = g_app;
     switch (m) {
+    case WM_GETMINMAXINFO: {
+        auto* limits=(MINMAXINFO*)l;
+        limits->ptMinTrackSize={820,460};
+        return 0;
+    }
     case WM_CREATE: {
-        INITCOMMONCONTROLSEX icc = {sizeof(icc), ICC_TREEVIEW_CLASSES | ICC_BAR_CLASSES};
+        INITCOMMONCONTROLSEX icc = {sizeof(icc), ICC_TREEVIEW_CLASSES | ICC_BAR_CLASSES | ICC_UPDOWN_CLASS | ICC_LISTVIEW_CLASSES};
         InitCommonControlsEx(&icc);
         {
             NONCLIENTMETRICSW ncm = {sizeof(ncm)};
@@ -2547,16 +2659,17 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         a->chkSysOnly = CreateWindowExW(0, L"BUTTON", L"Current system only", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP | WS_CLIPSIBLINGS,
             0, 0, 380, 20, h, (HMENU)IDC_SYSVIEWCHK, a->inst, nullptr);
         SendMessageW(a->chkSysOnly, WM_SETFONT, (WPARAM)a->hFont, TRUE);
-        a->hCanvas = CreateWindowExW(0, kCanvas, L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_CLIPSIBLINGS,
+        a->hCanvas = CreateWindowExW(0, kCanvas, L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
             0, 0, 0, 0, h, (HMENU)IDC_CANVAS, a->inst, nullptr);
-        a->hIns = CreateWindowExW(0, kIns, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+        a->hIns = CreateWindowExW(0, kIns, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_VSCROLL,
             0, 0, 0, 0, h, nullptr, a->inst, nullptr);
-        a->lblInfo = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, a->hIns, (HMENU)IDC_INFO, a->inst, nullptr);
+        a->lblInfo = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX, 0, 0, 0, 0, a->hIns, (HMENU)IDC_INFO, a->inst, nullptr);
         SendMessageW(a->lblInfo, WM_SETFONT, (WPARAM)a->hFont, TRUE);
         a->hStatus = CreateWindowExW(0, STATUSCLASSNAMEW, L"",
-            WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0, h, (HMENU)IDC_STATUS, a->inst, nullptr);
-        int widths[] = {360, 380, -1};
-        SendMessageW(a->hStatus, SB_SETPARTS, 3, (LPARAM)widths);
+            WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP | SBARS_TOOLTIPS, 0, 0, 0, 0, h, (HMENU)IDC_STATUS, a->inst, nullptr);
+        SendMessageW(a->hStatus,WM_SETFONT,(WPARAM)a->hFont,TRUE);
+        HWND label=CreateWindowExW(0,L"STATIC",L"System",WS_CHILD|WS_VISIBLE|SS_CENTERIMAGE,0,0,0,0,h,(HMENU)IDC_SYSTEM_LABEL,a->inst,nullptr);
+        SendMessageW(label,WM_SETFONT,(WPARAM)a->hFont,TRUE);
         a->cboSys = CreateWindowExW(0, WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL | WS_CLIPSIBLINGS,
             0, 0, 200, 300, h, (HMENU)IDC_SYSTEMCOMBO, a->inst, nullptr);
         SendMessageW(a->cboSys, WM_SETFONT, (WPARAM)a->hFont, TRUE);
@@ -2573,17 +2686,22 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             {L"Route", IDM_ADD_ROUTE},
             {L"Empire", IDM_ADD_EMPIRE},
             {L"Validate", IDM_VALIDATE},
-            {L"Jump spots", IDM_JUMP_SPOTS},
         };
         HWND* slots[] = {
             &a->hBtnPlanet, &a->hBtnSun, &a->hBtnAst, &a->hBtnWreck, &a->hBtnJump,
-            &a->hBtnRoute, &a->hBtnEmpire, &a->hBtnValidate, &a->hBtnJumpSpots,
+            &a->hBtnRoute, &a->hBtnEmpire, &a->hBtnValidate,
         };
         for (size_t i = 0; i < sizeof(barBtns) / sizeof(barBtns[0]); i++) {
             HWND b = CreateWindowExW(0, L"BUTTON", barBtns[i].txt, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                 0, 0, 10, 10, h, (HMENU)(INT_PTR)barBtns[i].id, a->inst, nullptr);
             SendMessageW(b, WM_SETFONT, (WPARAM)a->hFont, TRUE);
             *slots[i] = b;
+        }
+        const wchar_t* mapTools[] = {L"General settings", L"Systems", L"Galaxy", L"Balance", L"Draft system"};
+        for (int i=0; i<(int)ARRAYSIZE(mapTools); ++i) {
+            HWND b = CreateWindowExW(0,L"BUTTON",mapTools[i],WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_CLIPSIBLINGS,
+                0,0,10,10,h,(HMENU)(INT_PTR)(IDM_SETTINGS+i),a->inst,nullptr);
+            SendMessageW(b,WM_SETFONT,(WPARAM)a->hFont,TRUE);
         }
         {
             HMENU m = CreateMenu();
@@ -2593,7 +2711,9 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             AppendMenuW(f, MF_STRING, IDM_SAVE, L"&Save\tCtrl+S");
             AppendMenuW(f, MF_STRING, IDM_SAVEAS, L"Save &as...");
             AppendMenuW(f, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(f, MF_STRING, IDM_DEPLOY, L"&Deploy to game...");
+            AppendMenuW(f, MF_STRING, IDM_PORTABLE, L"&Export portable folder...");
+            AppendMenuW(f, MF_STRING, IDM_DEPLOY, L"&Deploy to game (map folder only)...");
+            AppendMenuW(f, MF_STRING, IDM_LOCALIZED, L"Deploy with shared &GameText (EN + DE)...");
             AppendMenuW(f, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(f, MF_STRING, IDM_EXIT, L"E&xit");
             AppendMenuW(m, MF_POPUP, (UINT_PTR)f, L"&File");
@@ -2606,6 +2726,12 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             AppendMenuW(e, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(e, MF_STRING, IDM_DEL, L"&Delete\tDel");
             AppendMenuW(m, MF_POPUP, (UINT_PTR)e, L"&Edit");
+            HMENU map = CreatePopupMenu();
+            for (int i=0;i<(int)ARRAYSIZE(mapTools);i++) AppendMenuW(map,MF_STRING,IDM_SETTINGS+i,mapTools[i]);
+            AppendMenuW(map,MF_SEPARATOR,0,nullptr);
+            AppendMenuW(map,MF_STRING,IDM_VALIDATE,L"&Validate\tF8");
+            AppendMenuW(map,MF_STRING,IDM_ADD_ROUTE,L"Add &route...");
+            AppendMenuW(m,MF_POPUP,(UINT_PTR)map,L"&Map");
             HMENU hp = CreatePopupMenu();
             AppendMenuW(hp, MF_STRING, IDM_ABOUT, L"&About");
             AppendMenuW(m, MF_POPUP, (UINT_PTR)hp, L"&Help");
@@ -2618,11 +2744,10 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 {FVIRTKEY | FCONTROL, 'S', IDM_SAVE},
                 {FVIRTKEY | FCONTROL, 'Z', IDM_UNDO},
                 {FVIRTKEY | FCONTROL, 'Y', IDM_REDO},
-                {FVIRTKEY | FCONTROL, 'C', IDM_COPY},
-                {FVIRTKEY | FCONTROL, 'V', IDM_PASTE},
-                {FVIRTKEY, VK_DELETE, IDM_DEL},
+                {FVIRTKEY, VK_F8, IDM_VALIDATE},
+                // Tree and canvas handle Copy/Paste/Delete locally. Text edits need the native keys.
             };
-            HACCEL ha = CreateAcceleratorTableW(accs, 8);
+            HACCEL ha = CreateAcceleratorTableW(accs, ARRAYSIZE(accs));
             SetPropW(h, L"accel", (HANDLE)ha);
         }
         return 0;
@@ -2631,42 +2756,53 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         RECT rc;
         GetClientRect(h, &rc);
         int w = rc.right, ht = rc.bottom;
-        int toolH = 0;
-        int barH = 36;
-        int x = 8;
-        MoveWindow(a->chkSysOnly, x, toolH + 8, 150, 22, TRUE);
-        x += 156;
-        MoveWindow(a->cboSys, x, toolH + 5, 160, 320, TRUE);
-        x += 168;
-        MoveWindow(a->hSep1, x, toolH + 5, 2, 26, TRUE);
-        x += 10;
-        struct Bs { HWND hw; int wd; };
-        Bs bs[] = {
-            {a->hBtnPlanet, 58}, {a->hBtnSun, 44}, {a->hBtnAst, 72}, {a->hBtnWreck, 58},
-            {a->hBtnJump, 90}, {a->hBtnRoute, 52}, {a->hBtnEmpire, 64}, {a->hBtnValidate, 70},
+        if (w<=0 || ht<=0) return 0;
+        const int tree=std::clamp(w/4,210,360), inspector=std::clamp(w/3,320,390);
+        LOGFONTW font{};
+        GetObjectW(a->hFont,sizeof(font),&font);
+        int row=std::max(28,abs((int)font.lfHeight)+14), gap=6;
+        int y=gap;
+        MoveWindow(GetDlgItem(h,IDC_SYSTEM_LABEL),12,y,60,row,TRUE);
+        MoveWindow(a->cboSys,76,y,tree-88,320,TRUE);
+        MoveWindow(a->chkSysOnly,12,y+row+gap,tree-24,row,TRUE);
+        // Align the tools with the canvas. Wrap on narrower windows or larger fonts.
+        HDC dc=GetDC(h);
+        auto previous=SelectObject(dc,a->hFont);
+        auto toolRow=[&](std::initializer_list<HWND> controls) {
+            int left=tree+12,x=left;
+            for (HWND button:controls) {
+                wchar_t text[64]; SIZE extent{};
+                int len=GetWindowTextW(button,text,ARRAYSIZE(text));
+                GetTextExtentPoint32W(dc,text,len,&extent);
+                int width=std::max(60,(int)extent.cx+(w<1100?16:28));
+                bool validate=button==a->hBtnValidate;
+                if (x+width+(validate?12:0)>w-8) {x=left; y+=row+gap;}
+                if (validate) {
+                    MoveWindow(a->hSep2,x+2,y+2,2,row-4,TRUE);
+                    x+=12;
+                }
+                MoveWindow(button,x,y,width,row,TRUE);
+                x+=width+gap;
+            }
+            y+=row+gap;
         };
-        for (auto& b : bs) {
-            MoveWindow(b.hw, x, toolH + 4, b.wd, 26, TRUE);
-            x += b.wd + 6;
-        }
-        MoveWindow(a->hSep2, x, toolH + 5, 2, 26, TRUE);
-        x += 10;
-        MoveWindow(a->hBtnJumpSpots, x, toolH + 4, 96, 26, TRUE);
-        MoveWindow(a->hBarLine, 0, toolH + barH - 3, w, 2, TRUE);
-        int contentTop = toolH + barH;
-        int stH = 22;
-        MoveWindow(a->hTree, 0, contentTop, 380, ht - contentTop - stH, TRUE);
-        MoveWindow(a->hCanvas, 380, contentTop, w - 380 - 380, ht - contentTop - stH, TRUE);
-        MoveWindow(a->hIns, w - 380, contentTop, 380, ht - contentTop - stH, TRUE);
-        int y = 8;
-        for (auto& r : a->rows) {
-            MoveWindow(r.lbl, 8, y, 138, 24, TRUE);
-            MoveWindow(r.ed, 150, y, 190, 24, TRUE);
-            MoveWindow(r.del, 344, y, 28, 24, TRUE);
-            y += 28;
-        }
-        MoveWindow(a->lblInfo, 8, y, 350, 40, TRUE);
+        toolRow({GetDlgItem(h,IDM_SETTINGS),GetDlgItem(h,IDM_SYSTEMS),GetDlgItem(h,IDM_GALAXY),
+                 GetDlgItem(h,IDM_BALANCE),GetDlgItem(h,IDM_DRAFT),a->hBtnValidate});
+        toolRow({a->hBtnPlanet,a->hBtnSun,a->hBtnAst,a->hBtnWreck,a->hBtnJump,a->hBtnRoute,a->hBtnEmpire});
+        SelectObject(dc,previous);
+        ReleaseDC(h,dc);
+        MoveWindow(a->hSep1,tree,gap,2,y-2*gap,TRUE);
+        MoveWindow(a->hBarLine,0,y,w,2,TRUE);
+        y+=2;
         SendMessageW(a->hStatus, WM_SIZE, 0, 0);
+        RECT status{}; GetWindowRect(a->hStatus,&status);
+        int stH=status.bottom-status.top;
+        int parts[]={w-std::min(w/2,inspector+64),w-std::max(144,stH*5),-1};
+        SendMessageW(a->hStatus,SB_SETPARTS,ARRAYSIZE(parts),(LPARAM)parts);
+        int height=std::max(0,ht-y-stH);
+        MoveWindow(a->hTree,0,y,tree,height,TRUE);
+        MoveWindow(a->hCanvas,tree,y,std::max(0,w-tree-inspector),height,TRUE);
+        MoveWindow(a->hIns,w-inspector,y,inspector,height,TRUE);
         InvalidateRect(h, nullptr, TRUE);
         return 0;
     }
@@ -2681,11 +2817,14 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (nm->hwndFrom == a->hTree && nm->code == TVN_SELCHANGED) {
             NMTREEVIEWW* tv = (NMTREEVIEWW*)nm;
             if (!a->updating) {
+                if (!tv->itemNew.lParam) return 0;
+                // Flushing an edited header can rebuild the tree and invalidate its key pointers.
+                const TRef ref = *(TRef*)tv->itemNew.lParam;
+                std::string keyName = ref.kind == 1 ? ((Key*)ref.p)->name : "";
                 a->flushRows(true);
-                TRef* r = (TRef*)tv->itemNew.lParam;
-                if (r && r->kind == 0) {
-                    Sec* s = (Sec*)r->p;
-                    a->sel = s;
+                if (ref.kind == 0 || ref.kind == 2) {
+                    Sec* s = (Sec*)ref.p;
+                    a->sel = ref.kind == 0 ? s : nullptr; // group headings never select the whole system for deletion
                     a->selKey = nullptr;
                     Sec* prevSys = a->curSys;
                     if (s->val("Base") == "SolarSystem" && s->name != "HyperSpace") a->curSys = s;
@@ -2697,9 +2836,9 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     a->rebuildInspector();
                     a->refreshCanvas();
                     a->updateStatus();
-                } else if (r && r->kind == 1) {
-                    a->selKey = (Key*)r->p;
-                    a->selKeyOwner = a->keyOwner.count(a->selKey) ? a->keyOwner[a->selKey] : nullptr;
+                } else if (ref.kind == 1) {
+                    a->selKeyOwner = a->doc->root;
+                    a->selKey = a->selKeyOwner->key(keyName);
                     a->sel = nullptr;
                     a->rebuildInspector();
                     a->refreshCanvas();
@@ -2714,14 +2853,17 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int id = LOWORD(w);
         int code = HIWORD(w);
         if (id >= 1 && id <= (int)a->rows.size()) {
+            if (a->updating || a->rows[id - 1].ed != (HWND)l) return 0;
             if (code == EN_CHANGE || code == CBN_EDITCHANGE) {
                 if (!a->liveDirty) { a->pushUndo(); a->liveDirty = true; }
-                PostMessageW(h, WM_APP + 2, 0, 0);
+                PostMessageW(h, WM_APP + 2, 0, l);
             } else if (code == CBN_SELCHANGE) {
                 PostMessageW(h, WM_APP + 3, 0, 0);
             } else if (code == EN_KILLFOCUS || code == CBN_KILLFOCUS) {
                 PostMessageW(h, WM_APP + 1, 0, 0);
             }
+        } else if (id>=IDB_ROWAUX && id<IDB_ROWAUX+(int)a->rows.size() && code==BN_CLICKED) {
+            chooseRGB(h,a->rows[id-IDB_ROWAUX].ed);
         } else if (id >= IDB_ROWDEL && id < IDB_ROWDEL + (int)a->rows.size()) {
             if (code == BN_CLICKED) {
                 int i = id - IDB_ROWDEL;
@@ -2764,6 +2906,23 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         }
         case IDM_DEPLOY: case ID_TOOL_DEPLOY: a->deploy(); break;
+        case IDM_LOCALIZED: a->deploy(true); break;
+        case IDM_PORTABLE: if (a->doc) exportFolder(a); break;
+        case IDM_SETTINGS:
+            if (a->doc) { a->flushRows(true); GeneralSettings(a).show(); }
+            break;
+        case IDM_SYSTEMS:
+            if (a->doc) { a->flushRows(true); SystemManager(a).show(); }
+            break;
+        case IDM_GALAXY:
+            if (a->doc) { a->flushRows(true); GalaxyForm(a).show(); }
+            break;
+        case IDM_BALANCE:
+            if (a->doc) { a->flushRows(true); BalanceForm(a).run(); }
+            break;
+        case IDM_DRAFT:
+            if (a->doc) { a->flushRows(true); DraftForm(a).show(); }
+            break;
         case IDM_EXIT: PostMessageW(h, WM_CLOSE, 0, 0); break;
         case IDM_UNDO: case ID_TOOL_UNDO: a->doUndo(false); break;
         case IDM_REDO: case ID_TOOL_REDO: a->doUndo(true); break;
@@ -2821,12 +2980,12 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         case IDM_ADD_ROUTE: case ID_TOOL_ROUTE: a->addJumpRoute(); break;
         case IDM_ADD_EMPIRE: case ID_TOOL_EMPIRE: a->addEmpire(); break;
-        case IDM_JUMP_SPOTS: jumpSpotsDlg(h, a); break;
         case IDM_VALIDATE: {
             if (a->doc) {
+                a->flushRows(true);
                 std::vector<Issue> issues = validate(a->doc);
                 if (issues.empty()) MessageBoxA(h, "No problems found.", "Validate", MB_OK | MB_ICONINFORMATION);
-                else showIssues(h, issues, "Validate");
+                else ValidationForm(a,std::move(issues)).run();
             }
             break;
         }
@@ -2842,10 +3001,8 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int idx = (int)SendMessageW(a->cboSys, CB_GETCURSEL, 0, 0);
             std::vector<Sec*> sys = a->systems();
             if (idx >= 0 && idx < (int)sys.size()) {
-                a->curSys = sys[idx];
+                a->selectSec(sys[idx]);
                 if (a->sysOnlyView) a->rebuildTree();
-                a->refreshCanvas();
-                a->updateStatus();
             }
         }
         return 0;
@@ -2856,7 +3013,7 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_APP + 2:
-        if (a && !a->updating) {
+        if (a && !a->updating && IsWindow((HWND)l) && a->liveDirty) {
             a->flushRows(false);
             a->liveDirty = true;
         }
@@ -2874,22 +3031,23 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_CLOSE: {
+        a->flushRows(true);
         if (a->dirty) {
             int r = MessageBoxW(h, L"Save changes before exit?", L"Exit", MB_YESNOCANCEL | MB_ICONQUESTION);
             if (r == IDCANCEL) return 0;
             if (r == IDYES) {
-                if (a->filePath.empty()) {
-                    std::string p;
-                    if (fileDlg(h, true, p)) a->save(p);
-                    else return 0;
-                } else {
-                    a->save(a->filePath);
-                }
+                std::string p = a->filePath;
+                if (p.empty() && !fileDlg(h, true, p)) return 0;
+                if (!a->save(p)) return 0;
             }
         }
+        savePlacement(h);
         DestroyWindow(h);
         return 0;
     }
+    case WM_ENDSESSION:
+        if (w) savePlacement(h);
+        return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -2898,6 +3056,10 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 App* createApp(HINSTANCE inst) {
+    // Catalog, templates and deployment must all use the same installation.
+    static const std::wstring local = App::u2w(exeDir());
+    DWORD attrs = GetFileAttributesW((local + L"\\Game_Inf\\Levels").c_str());
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) kGameDir = local.c_str();
     App* a = new App();
     a->inst = inst;
     g_app = a;
@@ -2931,7 +3093,8 @@ App* createApp(HINSTANCE inst) {
     a->hMain = CreateWindowExW(0, kMain, L"Haegemonia Map Editor",
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, 1440, 900, nullptr, nullptr, inst, nullptr);
-    ShowWindow(a->hMain, SW_SHOW);
+    a->updateStatus();
+    if (!restorePlacement(a->hMain)) ShowWindow(a->hMain, SW_SHOW);
     UpdateWindow(a->hMain);
     scanGameData();
     return a;
@@ -2941,6 +3104,12 @@ int runApp(App* app) {
     HACCEL ha = (HACCEL)GetPropW(app->hMain, L"accel");
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
+        // Windows can deliver wheel input to the focused control instead of the hovered one.
+        if (msg.message==WM_MOUSEWHEEL && msg.hwnd!=app->hCanvas &&
+            !(GET_KEYSTATE_WPARAM(msg.wParam)&MK_SHIFT) && WindowFromPoint(msg.pt)==app->hCanvas) {
+            SendMessageW(app->hCanvas,WM_MOUSEWHEEL,msg.wParam,msg.lParam);
+            continue;
+        }
         if (ha && TranslateAcceleratorW(app->hMain, ha, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
@@ -3011,7 +3180,7 @@ void runUiTest(App* a) {
         dumpRect("cboSys", a->cboSys);
         dumpRect("sep1", a->hSep1);
         dumpRect("btnPlanet", a->hBtnPlanet);
-        dumpRect("btnJumpSpots", a->hBtnJumpSpots);
+        dumpRect("btnValidate", a->hBtnValidate);
         dumpRect("sep2", a->hSep2);
         dumpRect("barLine", a->hBarLine);
         dumpRect("tree", a->hTree);
@@ -3275,7 +3444,7 @@ void runUiTest(App* a) {
                 std::vector<JumpSpot> spots = collectJumpSpots(a);
                 int pairs = 0, broken = 0;
                 for (auto& sp : spots) { if (sp.kind == SPOT_PAIR) pairs++; else broken++; }
-                rep("jump spots: " + std::to_string(spots.size()) + " (" + std::to_string(pairs) + " pairs, " + std::to_string(broken) + " broken)");
+                rep("Galaxy routes: " + std::to_string(spots.size()) + " (" + std::to_string(pairs) + " pairs, " + std::to_string(broken) + " broken)");
                 if (pairs == 0) { rep("FAIL: no jump pairs found"); fails++; }
                 else rep("ok: jump pairs collected");
                 a->addEntityAt("JumpNode", 30000, -30000);

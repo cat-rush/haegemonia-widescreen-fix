@@ -14,6 +14,11 @@ struct Node {
     std::string text;
     std::vector<Node*> children;
     Node* parent = nullptr;
+    // Retain untouched XML, including comments and text between siblings.
+    std::string prefix, opening, content, originalText, closing, tail;
+    bool expanded = false;
+    inline static uint64_t sequence = 0;
+    uint64_t id = ++sequence; // editor identity only, never persisted in SCP
 
     Node(std::string t, Node* p = nullptr) : tag(std::move(t)), parent(p) {}
     ~Node() { for (Node* c : children) delete c; }
@@ -23,12 +28,16 @@ struct Node {
         return "";
     }
     void setAttr(const std::string& name, const std::string& value) {
-        for (auto& a : attrs) if (a.first == name) { a.second = value; return; }
+        for (auto& a : attrs) if (a.first == name) {
+            if (a.second != value) { opening.clear(); a.second = value; }
+            return;
+        }
+        opening.clear();
         attrs.emplace_back(name, value);
     }
     void delAttr(const std::string& name) {
         for (size_t i = 0; i < attrs.size(); i++)
-            if (attrs[i].first == name) { attrs.erase(attrs.begin() + i); return; }
+            if (attrs[i].first == name) { opening.clear(); attrs.erase(attrs.begin() + i); return; }
     }
     Node* addChild(const std::string& tag) {
         Node* c = new Node(tag, this);
@@ -61,6 +70,9 @@ struct Node {
         Node* n = new Node(tag, newParent);
         n->attrs = attrs;
         n->text = text;
+        n->prefix = prefix; n->opening = opening; n->content = content;
+        n->originalText = originalText; n->closing = closing; n->tail = tail;
+        n->expanded = expanded;
         for (Node* c : children) n->children.push_back(c->clone(n));
         return n;
     }
@@ -80,7 +92,7 @@ std::string xmlEscape(const std::string& s);
 std::string xmlUnescape(const std::string& s);
 Node* parseXml(const std::string& text);
 std::string serializeXml(Node* root);
-std::string loadScpFile(const std::string& path);
+std::string loadScpFile(const std::string& path, bool* packed = nullptr);
 std::string sniffScp(const std::string& content);
 void saveScpFile(const std::string& path, const std::string& content, bool packed);
 bool looksPacked(const std::string& content);

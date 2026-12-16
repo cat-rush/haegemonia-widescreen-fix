@@ -15,6 +15,7 @@ struct BitReader {
     BitReader(const uint8_t* d, size_t n) : p(d), len(n), pos(0), buf(0), nbits(0) {}
     uint32_t peek(int n) {
         while (nbits < n && pos < len) { buf |= (uint32_t)p[pos++] << nbits; nbits += 8; }
+        if (nbits < n) throw std::runtime_error("truncated DEFLATE stream");
         return buf & ((1u << n) - 1);
     }
     void drop(int n) {
@@ -36,6 +37,12 @@ struct Huffman {
             count[lengths[i]]++;
         }
         count[0] = 0;
+        int freeCodes = 1;
+        for (int i=1; i<=15; ++i) {
+            freeCodes = freeCodes * 2 - count[i];
+            if (freeCodes < 0) return false;
+        }
+        if (freeCodes && n == 19) return false;
         uint16_t offs[16];
         uint16_t off = 0;
         maxbits = 0;
@@ -45,6 +52,7 @@ struct Huffman {
             if (count[i]) maxbits = i;
         }
         if (off == 0) return true;
+        if (freeCodes && maxbits != 1) return false;
         for (int i = 0; i < n; i++) {
             if (lengths[i]) symbol[offs[lengths[i]]++] = (uint16_t)i;
         }
@@ -73,10 +81,10 @@ const uint16_t kDeb[30] = {0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,
 
 }
 
-std::vector<uint8_t> inflateRaw(const uint8_t* src, size_t n) {
+static std::vector<uint8_t> inflateChecked(const uint8_t* src, size_t n, size_t limit) {
     BitReader br(src, n);
     std::vector<uint8_t> out;
-    out.reserve(n * 4);
+    out.reserve(n > limit / 4 ? limit : n * 4);
     uint8_t litlens[288];
     uint8_t dists[32];
     Huffman lit, dist;
@@ -84,12 +92,14 @@ std::vector<uint8_t> inflateRaw(const uint8_t* src, size_t n) {
     while (!last) {
         last = br.get(1) != 0;
         uint32_t type = br.get(2);
+        if (type == 3) throw std::runtime_error("reserved DEFLATE block");
         if (type == 0) {
             br.drop(br.nbits % 8);
             uint32_t len = br.get(16);
             uint32_t nlen = br.get(16);
             if ((len ^ 0xFFFF) != nlen) throw std::runtime_error("bad stored block header");
             if (br.pos + len > br.len) throw std::runtime_error("stored block overrun");
+            if (len > limit - out.size()) throw std::runtime_error("stored block exceeds declared size");
             out.insert(out.end(), br.p + br.pos, br.p + br.pos + len);
             br.pos += len;
             continue;
@@ -106,6 +116,7 @@ std::vector<uint8_t> inflateRaw(const uint8_t* src, size_t n) {
             uint32_t hlit = br.get(5) + 257;
             uint32_t hdist = br.get(5) + 1;
             uint32_t hclen = br.get(4) + 4;
+            if (hlit > 286 || hdist > 30) throw std::runtime_error("invalid Huffman counts");
             uint8_t clens[19] = {0};
             for (uint32_t i = 0; i < hclen; i++) clens[kOrder[i]] = (uint8_t)br.get(3);
             Huffman clen;
@@ -121,22 +132,26 @@ std::vector<uint8_t> inflateRaw(const uint8_t* src, size_t n) {
                     int rep = 3 + br.get(2);
                     if (i == 0) throw std::runtime_error("repeat with no prev");
                     uint8_t prev = all[i - 1];
-                    while (rep-- && i < total) all[i++] = prev;
+                    if (rep > total-i) throw std::runtime_error("bad code repeat");
+                    while (rep--) all[i++] = prev;
                 } else if (sym == 17) {
                     int rep = 3 + br.get(3);
-                    while (rep-- && i < total) all[i++] = 0;
+                    if (rep > total-i) throw std::runtime_error("bad code repeat");
+                    while (rep--) all[i++] = 0;
                 } else {
                     int rep = 11 + br.get(7);
-                    while (rep-- && i < total) all[i++] = 0;
+                    if (rep > total-i) throw std::runtime_error("bad code repeat");
+                    while (rep--) all[i++] = 0;
                 }
             }
-            if (!lit.build(all, hlit)) throw std::runtime_error("bad lit huffman");
+            if (!all[256] || !lit.build(all, hlit)) throw std::runtime_error("bad lit huffman");
             if (!dist.build(all + hlit, hdist)) throw std::runtime_error("bad dist huffman");
         }
         for (;;) {
             int sym = lit.decode(br);
             if (sym < 0) throw std::runtime_error("bad literal symbol");
             if (sym < 256) {
+                if (out.size() >= limit) throw std::runtime_error("DEFLATE exceeds declared size");
                 out.push_back((uint8_t)sym);
             } else if (sym == 256) {
                 break;
@@ -148,18 +163,24 @@ std::vector<uint8_t> inflateRaw(const uint8_t* src, size_t n) {
                 if (dsym < 0 || dsym >= 30) throw std::runtime_error("bad distance symbol");
                 int d = kDbase[dsym] + br.get(kDeb[dsym]);
                 if (d > (int)out.size()) throw std::runtime_error("distance too far");
+                if ((size_t)len > limit - out.size()) throw std::runtime_error("DEFLATE exceeds declared size");
                 for (int k = 0; k < len; k++) out.push_back(out[out.size() - d]);
             }
         }
     }
+    if (br.pos != n) throw std::runtime_error("extra data after DEFLATE stream");
     return out;
+}
+
+std::vector<uint8_t> inflateRaw(const uint8_t* src, size_t n) {
+    return inflateChecked(src, n, maxScriptBytes);
 }
 
 std::vector<uint8_t> packStored(const uint8_t* src, size_t n) {
     std::vector<uint8_t> out;
     out.reserve(n + n / 65535 * 5 + 5);
     size_t off = 0;
-    while (off < n) {
+    do {
         size_t chunk = n - off;
         bool last = false;
         if (chunk > 65535) chunk = 65535;
@@ -173,23 +194,34 @@ std::vector<uint8_t> packStored(const uint8_t* src, size_t n) {
         out.push_back((uint8_t)(nlen >> 8));
         out.insert(out.end(), src + off, src + off + chunk);
         off += chunk;
-    }
+    } while (off < n);
     return out;
 }
 
-std::string decompressScp(const uint8_t* data, size_t n) {
-    if (n < 6) throw std::runtime_error("file too small");
-    uint32_t declared = (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-    if (data[4] == 0x78 && data[5] == 0xDA) {
-        std::vector<uint8_t> out = inflateRaw(data + 6, n - 6);
-        if (declared && out.size() != declared) {
-        }
-        return std::string((const char*)out.data(), out.size());
+static uint32_t adler32(const uint8_t* data, size_t n) {
+    uint32_t a = 1, b = 0;
+    for (size_t i=0; i<n; ++i) {
+        a = (a + data[i]) % 65521u;
+        b = (b + a) % 65521u;
     }
-    return std::string((const char*)(data + 4), n - 4);
+    return (b << 16) | a;
+}
+
+std::string decompressScp(const uint8_t* data, size_t n) {
+    if (n < 12 || data[4] != 0x78 || ((data[4]*256 + data[5]) % 31) || (data[5] & 32))
+        throw std::runtime_error("invalid SCP zlib header");
+    uint32_t declared = (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
+    if (declared > maxScriptBytes) throw std::runtime_error("script exceeds 32 MiB limit");
+    auto out = inflateChecked(data + 6, n - 10, declared);
+    if (out.size() != declared) throw std::runtime_error("wrong SCP length");
+    uint32_t sum = 0;
+    for (size_t i=n-4; i<n; ++i) sum = (sum << 8) | data[i];
+    if (sum != adler32(out.data(), out.size())) throw std::runtime_error("SCP checksum mismatch");
+    return std::string(out.begin(), out.end());
 }
 
 std::string compressScp(const std::string& text) {
+    if (text.size() > maxScriptBytes) throw std::runtime_error("script exceeds 32 MiB limit");
     std::string out;
     uint32_t size = (uint32_t)text.size();
     out.push_back((char)(size & 0xFF));
@@ -203,12 +235,7 @@ std::string compressScp(const std::string& text) {
     /* zlib ADLER32 trailer: the game's zlib inflate REQUIRES it -
        without it the game logs "ZLib Error" and the script fails to
        load (that is why both text and packed saves broke e5m5). */
-    uint32_t a = 1, b = 0;
-    for (size_t i = 0; i < text.size(); i++) {
-        a = (a + (uint8_t)text[i]) % 65521u;
-        b = (b + a) % 65521u;
-    }
-    uint32_t ad = (b << 16) | a;
+    uint32_t ad = adler32((const uint8_t*)text.data(), text.size());
     out.push_back((char)(ad >> 24));
     out.push_back((char)(ad >> 16));
     out.push_back((char)(ad >> 8));
