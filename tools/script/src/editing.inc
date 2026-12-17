@@ -127,7 +127,7 @@ Node* App::insertCondition(bool nested) {
     if (!sel) return nullptr;
     Node* parent=sel;
     size_t idx=0;
-    if (nested && sel->tag!="Condition") { status(*this,"Select a condition to add an OR branch"); return nullptr; }
+    if (nested && sel->tag!="Condition") { status(*this,"Select a condition to add a nested AND requirement"); return nullptr; }
     if (sel->tag=="Condition") {
         if (nested) idx=sel->children.size();
         else { parent=sel->parent; idx=sel->index()+1; }

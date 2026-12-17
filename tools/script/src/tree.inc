@@ -1,14 +1,20 @@
+// Steam 0x884D24: the first active child refines its parent; siblings are alternatives.
+static const wchar_t* conditionBadge(const Node* n) {
+    if (!n->parent) return L"IF";
+    for (auto other:n->parent->children) {
+        if (other==n) break;
+        if (other->tag=="Condition" && other->attr("Rem")!="1") return L"OR";
+    }
+    return n->parent->tag=="Condition"?L"AND":L"IF";
+}
+
 std::string App::labelOf(const Node* n) {
     auto& t=n->tag;
     std::string s=t;
     if (t=="Command" || t=="Commands") s=n->text.empty()?"("+t+")":n->text;
     else if (t=="Parameter") s=n->text+"  =  "+n->attr("Value");
-    else if (t=="Condition") {
-        auto i=n->index();
-        if (i && n->parent->children[i-1]->tag=="Condition") s="AND  ";
-        else s=n->parent && n->parent->tag=="Condition"?"OR  ":"IF  ";
-        s+=n->text;
-    } else if (t=="Select") s="Select: "+stripQuotes(parameter(n,"SelectType"));
+    else if (t=="Condition") s=w2u(conditionBadge(n))+"  "+n->text;
+    else if (t=="Select") s="Select: "+stripQuotes(parameter(n,"SelectType"));
     else if (!n->text.empty()) s+=": "+n->text;
     if (s.size()>160) s=s.substr(0,157)+"...";
     auto lt=n->attr("Lifetime");
@@ -58,14 +64,25 @@ void App::rebuildTree() {
 }
 void App::updateTreeLabels(Node* n) {
     if (!hTree || !n) return;
-    for (Node* x=n;x;x=x->parent) {
-        if (!n2i.count(x)) continue;
+    auto refresh=[&](Node* x) {
+        if (!n2i.count(x)) return;
         auto label=u2w(labelOf(x));
         TVITEMW item{};
         item.mask=TVIF_TEXT;
         item.hItem=n2i[x];
         item.pszText=label.data();
         TreeView_SetItem(hTree,&item);
+    };
+    for (Node* x=n;x;x=x->parent) refresh(x);
+    // Toggling Rem can change the next active condition's connector.
+    if (n->tag=="Condition" && n->parent) {
+        auto& siblings=n->parent->children;
+        for (size_t i=n->index()+1;i<siblings.size();++i) {
+            auto next=siblings[i];
+            if (next->tag!="Condition") continue;
+            refresh(next);
+            if (next->attr("Rem")!="1") break;
+        }
     }
     status(*this,labelOf(n));
     updateBlocks(*this,false);

@@ -10,7 +10,7 @@ static HMENU editMenu() {
         {IDM_DEL,L"Delete\tDel"},{IDM_UP,L"Move up\tAlt+Up"},{IDM_DN,L"Move down\tAlt+Down"},
         {IDM_DUP,L"Duplicate\tCtrl+D"},{IDM_REM,L"Toggle Rem\tCtrl+R"},{0,nullptr}});
     auto ins=popup({{IDM_INS_COMMAND,L"Command...\tInsert"},{IDM_INS_GROUP,L"Group"},{IDM_INS_PARAM,L"Parameter"},
-        {IDM_INS_CONDITION,L"Condition (sibling / AND)"},{IDM_NEST,L"Nested condition (OR)"},
+        {IDM_INS_CONDITION,L"Condition (sibling / OR)"},{IDM_NEST,L"Nested condition (AND)"},
         {IDM_INS_CONDITIONS,L"Condition block"},{IDM_INS_SELECT,L"Select"},{IDM_INS_SWITCH,L"Switch"},
         {IDM_INS_INCLUDE,L"Include"},{IDM_INS_CALL,L"CallScript"},{IDM_INS_RUN,L"RunScript"},{IDM_INS_RETURN,L"Return"},
         {IDM_INS_INITVARS,L"InitVariables"},{IDM_STEP,L"StepThru"},{0,nullptr},

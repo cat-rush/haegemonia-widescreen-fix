@@ -46,11 +46,24 @@ int main() {
     CHECK(condGrp->children[0] == cond, "condition is first child of group");
 
     scp::Node* cond2 = app.insertCondition();
-    CHECK(cond2->parent == condGrp && condGrp->children[1] == cond2, "second condition is sibling (AND)");
+    CHECK(cond2->parent == condGrp && condGrp->children[1] == cond2, "second condition is sibling (OR)");
+    app.sel = cond;
+    auto nested = app.insertCondition(true);
+    auto alternative = app.insertCondition();
+    CHECK(nested->parent == cond && alternative->parent == cond, "nested alternatives share their parent");
+    CHECK(app.labelOf(cond) == "IF  true" && app.labelOf(cond2) == "OR  true" &&
+          app.labelOf(nested) == "AND  true" && app.labelOf(alternative) == "OR  true",
+          "(A AND (B OR C)) OR D");
+    app.sel = nested;
+    app.toggleRem();
+    CHECK(app.labelOf(alternative) == "AND  true", "first enabled nested test requires its parent");
+    app.toggleRem();
 
     app.sel = condGrp;
     scp::Node* win = app.insertCommand("Win");
     CHECK(win->parent == condGrp, "Win appended into selected group");
+    CHECK(app.moveNodeTo(win, condGrp, 1) && app.labelOf(cond2) == "OR  true",
+          "intervening action does not split sibling alternatives");
     size_t cgBefore = condGrp->children.size();
     CHECK(app.moveNodeTo(win, app.doc, 0), "moveNodeTo root-level");
     CHECK(app.doc->children[0] == win && condGrp->children.size() == cgBefore - 1, "moved between parents");

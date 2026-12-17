@@ -6,7 +6,7 @@
 
 ScpEditor opens Haegemonia mission scripts in Tree and Blocks views. Back up the level folder before editing. Save as packed `.scp` for the game and export `.xml` for comparison.
 
-> **Tools 1.2 labels are reversed.** In Steam Legions of Iron v1.10, sibling conditions are **OR** alternatives. Nest a condition to require **AND**. Follow the indentation, even when the menu or Blocks badge says otherwise. [Example from Earth 1](#how-conditions-combine)
+> **Conditions:** sibling tests are **OR** alternatives. Nest a test to require **AND**. Earlier tools 1.2 builds displayed these labels backwards. Existing files keep their original nesting. [Example from Earth 1](#how-conditions-combine)
 
 ## Build
 
@@ -91,7 +91,9 @@ Commands
 
 The group can run **either** when the timer is past 36 **and** the message has left the buffer, **or** when `^ANIMPLAY` is false. The second route doesn't wait for the timer. For `A AND (B OR C)`, put `B` and `C` side by side under `A`.
 
-In tools 1.2, select a condition and use **Condition (sibling / AND)** to add an alternative, or **Nested condition (OR)** to add a requirement. Those are the [actual menu labels](src/window.inc). The editor inserts `true` as a placeholder. Replace it: a `true` sibling can make the whole group pass. The palette's **Conditions** entry [creates a `Commands` group](src/editing.inc) with a `Condition` inside it. Don't add a `<Conditions>` wrapper in XML.
+Select a condition and choose **Condition (sibling / OR)** to add an alternative, or **Nested condition (AND)** to add a requirement. Tree and Blocks show the first active test as **IF**, the first test under another condition as **AND**, and later alternatives at either level as **OR**.
+
+The editor inserts `true` as a placeholder. Replace it: a `true` sibling can make the whole group pass. The palette's **Conditions** entry [creates a `Commands` group](src/editing.inc) with a `Condition` inside it. Don't add a `<Conditions>` wrapper in XML.
 
 To guard a single action, put it inside a `Commands` group with the test. The editor allows a `Condition` directly under `Command`, but the ordinary action handler reads parameters there and skips the test. Two `Message` actions in `episode2 m1.scp` have this unusual layout. Avoid copying it.
 
@@ -120,7 +122,7 @@ Type `"anim1"` in the inspector, including the quotes. Only the XML needs `&quot
 
 | Example from a mission | How to read it |
 | --- | --- |
-| `Set` with `Variable=%NumberOfUnits`, `Value=Random(3,6)` | `Ep3m1.scp` assigns a random number. Enter the call in **Value**, even though the palette lists `Random` as an action. |
+| `Set` with `Variable=%NumberOfUnits`, `Value=Random(3,6)` | `Ep3m1.scp` assigns a random number. Select the **Value** parameter to insert `Random()` from the palette. |
 | `Variable=^ANIMPLAY`, `Value=False` | A Boolean flag in `Earth1_anim1.scp`. |
 | `Variable=$solsys`, `Value=getactsolarsystem()` | `camsave.scp` stores the current system ID. |
 | `Variable=!campos`, `Value=getpos("camera")` | The same script stores a position vector. |
@@ -202,7 +204,7 @@ These are examples of field sets. Preserve other fields on the original action, 
 | Systems | `SetActSolarSystem`, `Jump`, `EnableWormhole`, `DisableWormhole`, `SetWormholeTarget`, `SetWormholeFast`, `SetWormholeNormal`, `SetWormholeSlow` | `GetActSolarSystem` |
 | Camera | `AnimModeOn`, `AnimModeOff`, `CameraPlay`, `CameraPlayK`, `CameraRec`, `CameraPosSetRelativeInstant`, `TCamSetPos`, `TCamSetPosEntity`, `TCamSetPitch`, `TCamSetPitchEntity`, `TCamSetRot`, `TCamSetRotEntity`, `TCamSetDist`, `TCamFollow`, `TCamFollowOff`, `TCamContRot`, `TCamContRotOff` | `TCamGetDist`, `TCamGetPitch`, `TCamGetRot` |
 
-**Palette differences:** use `GetDifficultLevel()` as in `battletest.scp` and `evt_rndattack.scp`. The tools 1.2 palette spells it `GetDifficultyLevel`. Keep unusual spellings such as `SetContinousIncome`, `SetTracktorBeamOn` and `IsProductable`. The [palette](src/catalog.cpp) classifies some entries by their name prefix, so its `()` suffix is only a hint. For example, `evt_luck_foundation.scp` tests `IsProductable(3, $SelectedEmpire)`, and `Ep2m3.scp` uses `RndSelect(30)` as a condition.
+**Palette examples:** use `GetDifficultLevel()` as in `battletest.scp` and `evt_rndattack.scp`. Keep unusual spellings such as `SetContinousIncome`, `SetTracktorBeamOn` and `IsProductable`. For example, `evt_luck_foundation.scp` tests `IsProductable(3, $SelectedEmpire)`, and `Ep2m3.scp` uses `RndSelect(30)` as a condition. See the [palette source](src/catalog.cpp) for the available templates.
 
 <details>
 <summary>Additional names found in the Steam executable</summary>
