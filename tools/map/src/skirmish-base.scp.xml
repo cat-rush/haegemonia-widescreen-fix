@@ -1,0 +1,8 @@
+<Script>
+<Commands>Shared skirmish variables<Include>../randomevents/legionsofiron.scp</Include>
+</Commands>
+<Commands>Names, events and heroes<Include>../randomevents/generateempirenames.scp</Include>
+<Include>../randomevents/randomevents.scp</Include>
+<Include>../randomevents/heroorganizer.scp</Include>
+</Commands>
+</Script>

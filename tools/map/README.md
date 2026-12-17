@@ -4,7 +4,7 @@
 
 [All tools](../README.md) · [Source](src/)
 
-Build with `.\tools\map\build.bat` from the workspace root. Launch `tools\bin\mapeditor.exe`. Build the [INF converter](../inf/README.md) too for binary levels. The tools-1.2 build opens a temporary decoded copy and asks for a text destination on first save.
+Build with `.\tools\map\build.bat` from the workspace root. The build links the [script codec](../script/src/inflate.cpp). Launch `tools\bin\mapeditor.exe`. Keep the [INF converter](../inf/README.md) alongside it for binary levels and the stock Friends template. The tools-1.2 build opens a temporary decoded copy and asks for a text destination on first save.
 
 For automatic installation, put the absolute game directory on the first line of `tools\map\deploy.local.txt` without quotes. Both the map and all-tools builds then verify and install `mapeditor.exe` after compilation. Use `.\tools\map\build.bat local` to skip installation once, or remove the local settings file to disable it.
 
@@ -12,10 +12,36 @@ Choose **File → New map** (Ctrl+N) for General settings or **File → Open** (
 
 The editor remembers its window position, normal size and maximized state in `%LOCALAPPDATA%\Haegemonia\MapEditor.ini`. Closing while minimized reopens the window visibly.
 
+## Starting script
+
+**Save** creates a packed `.scp` beside `level.inf` when missing. Set its filename in **General settings → Script**, or leave it blank to use `<map name>.scp`. You can open the result in [ScpEditor](../script/README.md).
+
+**General settings → Default script → Adapt home planet type to race** is saved per map.
+
+- **Checked (default):** the [race-aware script](src/skirmish.scp.xml) matches the largest populated colony to the lobby race at match start. It skips random attackers and Solons. The first world encountered wins a tie. No populated colony means no change.
+- **Unchecked:** the [base script](src/skirmish-base.scp.xml) includes only the four shared scripts. Set planet types yourself in the inspector.
+
+Set **Population** on each planet in the inspector in either mode. Changing the checkbox updates an untouched built-in script on the next save, export or deployment. Custom scripts are preserved. **Save As** copies a custom script if the destination needs it. To use a generated script instead, choose an unused filename such as `NovaStart.scp` and save.
+
+| Race | Home planet | Stock population modifier | Model pool |
+| --- | --- | ---: | --- |
+| Human | Terran | 100% | `planetmodels1` |
+| Kariak | Desert | 100% | `planetmodels2` |
+| Darzok | Rocky | 100% | `planetmodels3` |
+
+The starter leaves ownership and population counts to `level.inf`. It includes the stock hero flags, empire naming, random events and hero organizer. Those shared files live under `Game_Inf\Levels\RandomEvents`; a script opened in a working folder outside the game can show unresolved include warnings. Save does not install grids or shared files. Use export or deployment to prepare the map folder.
+
+## Repair an older editor map
+
+1. Open the original `level.inf`. Choose **Map → Repair map defaults** and confirm. This is one undo step. It uses the installed Friends template for special empire roles and missing fields, including logos. It restores missing world scales, corrects fixed-size effects and hyperspace, and reduces old unit-scale draft mines to 0.3.
+2. Press **F8**. Only `[NONE]` should have both ownership flags set to zero. To release a colony, change **Owner** to `NONE`: this sets **Population** to `0` and **Race** to `NONE`. If an already-unowned planet has population, review it manually. Some stock scenarios use that combination intentionally.
+3. Review the **Script** in **General settings**. If it is an old copy of `friends.scp`, choose a new, unused filename such as `MyStart.scp` before exporting. Friends assigns owners and populations to its own named planets. Keep your original filename if you have your own script.
+4. Save or export to a fresh parent folder and test in a new skirmish. Keep the original folder until you have tested the copy.
+
 ## Share a map folder
 
 1. Open **General settings**, enter a map name and a single-line English description, then apply. Use plain ASCII without `#` or double quotes. The editor saves the description as a quoted `MultiPlayerDesc` in `level.inf`.
-2. Keep the actual `.scp` and `.grd` files next to your working `level.inf`. Choose **File → Export portable folder** and select a parent directory. Check the copy list. Missing assets can fall back to Friends templates; those do not reproduce a custom script's logic.
+2. Keep the actual `.scp` and `.grd` files next to your working `level.inf`. Choose **File → Export portable folder** and select a parent directory. Check the copy list. Missing grids can use a Friends grid. Export uses the same [starting script](#starting-script) setting as Save. Supply any extra files used by a custom script yourself.
 3. Share the whole `Level Multiplayer <name>` folder. Recipients place it under `Game_Inf\Levels`. Portable export creates a new folder; **Deploy to game (map folder only)** targets the installed Levels directory. Both leave shared GameText files alone. The [Steam code path](../../DECOMPILE.md#maps-and-scripts) supports testing literal descriptions; their display still needs an in-game check.
 
 **Optional authoring file:** put `MapText.txt` beside your source `level.inf`. For example:
@@ -39,7 +65,8 @@ Use `MultiPlayerDesc="#iMY_DESC#"` and `[Name]` entries such as `english="#iCAPI
 - **Fields (0–8):** choose large microasteroid clouds, curved asteroid belts or a mix. A field combines several dust patches and ordinary rocks, often around a mine or wreck. Up to two of the requested mines can lie inside each formation. Solid rocks respect minimum separation; overlapping dust is intentional. Zero fields disables asteroid formations.
 - **Electric cloud:** Rare gives each draft a 15% chance of one `Cloud1` or `Nebulae` where space permits. Choose Off or force one type independently of asteroid fields. The preview reports the result. Field placement avoids planets and leaves extra clearance at player homes.
 - **Names:** use **Random** beside a system name or **Roll** beside a planet or moon's English name. The [built-in name pool](src/names.inc) supports campaign numbering (`New Vale Prime`, `New Vale II`, `NVT I`), individual names, Firestorm numbering and themed names. **Auto names** picks a style per system. Changing the style leaves positions alone.
-- **Planet size:** set **Diameter** on planets and moons. New and resized bodies omit `Scale`. Other objects such as stars and rings retain their scale. `OrbitsAround` uses the parent entity ID, so changing a label keeps the orbit intact.
+- **Planet size:** set **Diameter** on planets and moons. New and resized bodies store `Diameter / 200` on all three `Scale` axes. Existing authored sizes survive copying and duplication. `OrbitsAround` uses the parent entity ID, so changing a label keeps the orbit intact.
+- **Other sizes:** jumps, wrecks, dust, electric clouds and hyperspace use `1,1,1`. Numbered backgrounds use `100,100,100`. New mines use `0.3,0.3,0.3`. Converting an ordinary rock into a mine also supplies **Capacity**. Stars, rings and ordinary rocks have separate scale controls.
 - **Galaxy:** click two nodes and add a jump pair. Each connection has separate endpoints and its own curve, including parallel routes. Select a route to visit either end, rename both IDs, move B to a new target system or remove the pair. For an unpaired node, enter another free endpoint's ID and click **Apply IDs**, or select a target and click **Create return**. Orange marks systems outside the first system's network; red marks unresolved jumps.
 - **Background:** the active system's `d.dds` appears beneath the canvas grid. Select the background entity under **Environment** and change **Base** to preview `Background1` through `Background13`. The image stays fixed while you move around. Missing textures fall back to the dark canvas.
 - **Canvas orientation:** click **90° CW** at the bottom left to rotate the view clockwise around its center. Click again for the original orientation. Picking, placement, drag, pan and arrow keys follow the display. The inspector and saved map use world coordinates.

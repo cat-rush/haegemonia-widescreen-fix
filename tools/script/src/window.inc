@@ -119,7 +119,7 @@ static void controls(App& a) {
     auto combo=[&](int id){return control(p,WC_COMBOBOXW,L"",id,WS_TABSTOP|CBS_DROPDOWN|CBS_AUTOHSCROLL|WS_VSCROLL);};
     a.lblName=label(L"Command name"); a.cboName=combo(IDC_NAMECOMBO);
     a.lblLabel=label(L"Text / script path"); a.edLabel=edit(IDC_LABELEDIT);
-    a.lblLifetime=label(L"Lifetime (0 = loop)"); a.edLifetime=edit(IDC_LIFETIMEEDIT);
+    a.lblLifetime=label(L"Lifetime: runs (0 = keep)"); a.edLifetime=edit(IDC_LIFETIMEEDIT);
     a.chkRem=control(p,L"BUTTON",L"Commented out (Rem)",IDC_REMCHECK,BS_AUTOCHECKBOX|WS_TABSTOP);
     a.lblPName=label(L"Parameter name"); a.edPName=edit(IDC_PNAMEEDIT);
     a.lblType=label(L"Type"); a.cboType=combo(IDC_TYPECOMBO);

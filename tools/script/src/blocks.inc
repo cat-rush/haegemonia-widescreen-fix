@@ -108,7 +108,7 @@ static void updateBlocks(App& a,bool reveal) {
         auto& c=b.cards.back();
         c.node=n; c.box={left,y,right,y}; c.depth=depth; c.muted=muted;
         c.folded=b.folded.count(n->id)!=0;
-        auto label=n->tag=="Condition"?n->text:App::labelOf(n);
+        auto label=n->tag=="Condition"?testLabel(n):App::labelOf(n);
         if (n->tag=="Script" && n->text.empty() && !a.filePath.empty()) label=fs::u8path(a.filePath).filename().u8string();
         if (c.folded) label+="   ("+std::to_string(n->children.size())+")";
         c.label=App::u2w(label);
@@ -166,7 +166,7 @@ static void updateBlocks(App& a,bool reveal) {
             else for (auto arg:sub->children) for (auto extra:arg->children) append(extra,depth+1,muted);
         }
     };
-    append(root,0,false);
+    append(root,0,mutedBranch(root->parent));
     SelectObject(dc,old); ReleaseDC(a.hBlocks,dc);
     b.extent=y+margin-b.top();
     blockScroll(a,b.scroll);
@@ -330,8 +330,13 @@ static void dragBlocks(App& a,POINT pt) {
     int y=pt.y+b.scroll;
     auto target=c.node;
     const std::string tag=a.paletteDrag?"Command":a.dragging->tag;
-    bool inside=allowed(tag,target) && (target==a.doc ||
-        (y>c.box.top+b.px(9) && y<c.box.bottom-b.px(9)));
+    bool middle=y>c.box.top+b.px(9) && y<c.box.bottom-b.px(9);
+    if (middle && tag=="Condition" && target->tag=="Command") {
+        SetCursor(LoadCursor(nullptr,IDC_NO));
+        status(a,"Drop the condition into a group. An action ignores a direct condition.");
+        return;
+    }
+    bool inside=allowed(tag,target) && (target==a.doc || middle);
     auto parent=inside?target:target->parent;
     if (!allowed(tag,parent) || (a.dragging && !fits(a.dragging,parent))) { SetCursor(LoadCursor(nullptr,IDC_NO)); return; }
     bool after=y>(c.box.bottom+c.box.top)/2;

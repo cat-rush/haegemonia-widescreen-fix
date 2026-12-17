@@ -8,16 +8,11 @@ ScpEditor opens Haegemonia mission scripts in Tree and Blocks views. Back up the
 
 > **Conditions:** sibling tests are **OR** alternatives. Nest a test to require **AND**. Earlier tools 1.2 builds displayed these labels backwards. Existing files keep their original nesting. [Example from Earth 1](#how-conditions-combine)
 
-## Known issues
+## Editing conditions safely
 
-- The editor still permits inserting conditions directly under ordinary commands, despite the engine ignoring them there.
-- Newly inserted conditions default to true. Adding one as an OR sibling can unintentionally bypass every existing requirement.
-- Validation does not warn about either of those situations.
-- Disabling the last active condition can make a previously guarded group unconditional without warning.
-- The inspector still describes Lifetime as 0 = loop, which oversimplifies execution behavior.
-- The default Select template uses $System, which may not exist in the current mission.
-- The old SCRIPTING_REFERENCE.md still contains the reversed condition rules and incorrect Jump description.
-- Blocks Focus mode can visually lose an inherited disabled state when focusing inside a muted ancesto
+- **Guard one action:** select the action or one of its parameters and insert or paste a condition. ScpEditor puts the test and that action together in a new `Commands` group. Undo restores the original layout in one step.
+- **Guard a whole group:** select the group before adding a test. Fill in **(enter condition)** before saving. Use **F7** to locate incomplete, ignored or always-passing tests.
+- **Disable a group:** select the group and press **Ctrl+R**. If you mute its last test instead, the editor asks for confirmation because this can let the actions run unconditionally. Blocks keeps inherited `REM` shading even when Focus hides the disabled parent.
 
 ## Build
 
@@ -104,9 +99,9 @@ The group can run **either** when the timer is past 36 **and** the message has l
 
 Select a condition and choose **Condition (sibling / OR)** to add an alternative, or **Nested condition (AND)** to add a requirement. Tree and Blocks show the first active test as **IF**, the first test under another condition as **AND**, and later alternatives at either level as **OR**.
 
-The editor inserts `true` as a placeholder. Replace it: a `true` sibling can make the whole group pass. The palette's **Conditions** entry [creates a `Commands` group](src/editing.inc) with a `Condition` inside it. Don't add a `<Conditions>` wrapper in XML.
+New expressions start blank. The palette's **Conditions** entry [creates a `Commands` group](src/editing.inc) with a blank `Condition` inside it. Don't add a `<Conditions>` wrapper in XML. Validation blocks blank expressions and warns about a literal `true` with no active nested requirements. Such an alternative bypasses its siblings at that level.
 
-To guard a single action, put it inside a `Commands` group with the test. The editor allows a `Condition` directly under `Command`, but the ordinary action handler reads parameters there and skips the test. Two `Message` actions in `episode2 m1.scp` have this unusual layout. Avoid copying it.
+The ordinary action handler skips tests directly under `Command`. ScpEditor prevents dropping a condition there. Existing files with this structure, including two `Message` actions in `episode2 m1.scp`, open without automatic changes. **F7** and the save review flag the ignored tests. To make one take effect, put the test and action side by side in their own `Commands` group.
 
 ### Repetition and disabled branches
 
@@ -160,7 +155,7 @@ Type `"anim1"` in the inspector, including the quotes. Only the XML needs `&quot
 
 The condition compares `Distance($SelectEntityID,"Sun")` with `Distance("Mars","Sun")+1000`. A match sets `%ObjectiveFinished` to `1`. Ordinary per-action lifetime cleanup is suppressed inside the selection loop, so the first candidate doesn't consume the body. Set the lifetime on `Select` itself to control repeat visits.
 
-The installed scripts use `Squad`, `SpaceEntity`, `SolarSystem`, `Planet`, `JumpNode`, `Hero` and `Empire`. The native selector also checks for `Invention`. The palette lists `Sun`, but that selector could not be verified in this build. The new `Select` template includes `SolarSystem=$System`; supply a valid system or remove the filter if you want the Earth 2 pattern.
+The installed scripts use `Squad`, `SpaceEntity`, `SolarSystem`, `Planet`, `JumpNode`, `Hero` and `Empire`. The native selector also checks for `Invention`. `Sun` could not be verified in this build. A new `Select` supplies the two output variables and `SelectType="Squad"`. Add a `SolarSystem` parameter only if you want to limit the selection to a specific system. Existing filters are preserved.
 
 `Switch` chooses the **first matching child group**. In `RandomEvents/RANDOMEVENTS.scp`, the outer test is `NOT %EventSelected=0`; child groups test individual values. Put a catch-all group last. **`Jump` orders an entity through a wormhole.** It doesn't select a `Switch` branch.
 

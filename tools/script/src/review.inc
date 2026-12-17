@@ -87,6 +87,18 @@ static Issues validate(App& a,const std::string& target,bool packed) {
         if (!lt.empty() && (lt.find_first_not_of("0123456789")!=std::string::npos ||
                             std::strtoull(lt.c_str(),nullptr,10)>2147483647)) report(n,true,"Invalid lifetime: "+lt);
         if (tag=="Command" && !lookup(n->text)) report(n,false,"Unknown command: "+n->text);
+        if (tag=="Condition" && n->parent->tag=="Command")
+            report(n,false,"The game ignores a condition directly under an action. Put both in a Commands group.");
+        if (tag!="Command" && child(n,"Condition") && !mutedBranch(n) && !hasActiveTest(n))
+            report(n,false,tag=="Condition"?"All nested tests are disabled. The parent expression alone is enough.":
+                         "All conditions are disabled. Actions here can run unconditionally.");
+        if (tag=="Condition" && n->parent->tag!="Command" && !mutedBranch(n) && !hasActiveTest(n)) {
+            auto first=n->text.find_first_not_of(" \t\r\n");
+            auto last=n->text.find_last_not_of(" \t\r\n");
+            if (first!=std::string::npos && lower(n->text.substr(first,last-first+1))=="true")
+                report(n,false,hasActiveTest(n->parent,n)?"A true OR alternative bypasses the other tests at this level.":
+                             "This condition always passes. Check the expression.");
+        }
         if (tag=="Parameter" || tag=="Condition") {
             auto type=n->attr(tag=="Parameter"?"Type":"ReturnType");
             if (!types.count(lower(type))) report(n,false,"Unknown type: "+type);

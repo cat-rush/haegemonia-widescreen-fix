@@ -56,7 +56,7 @@ static bool allowed(const std::string& tag,Node* parent) {
     if (eventTag(tag) || tag=="InitVariables") return t=="Script";
     if (tag=="Parameter") return t=="Parameters";
     if (tag=="Parameters") return t=="Command" || t=="Select";
-    if (tag=="Condition") return t=="Condition" || t=="Conditions" || t=="Command" || (containerTag(t) && t!="Script");
+    if (tag=="Condition") return t=="Condition" || t=="Conditions" || (containerTag(t) && t!="Script");
     return containerTag(t);
 }
 static bool fits(Node* branch,Node* parent) {
@@ -69,10 +69,17 @@ static bool fits(Node* branch,Node* parent) {
     };
     return check(branch,d+1);
 }
+static Node* selectedAction(Node* n) {
+    while (n && (n->tag=="Parameter" || n->tag=="Parameters")) n=n->parent;
+    return n && n->tag=="Command"?n:nullptr;
+}
 static std::pair<Node*,size_t> destination(App& a,const std::string& tag) {
     if (!a.doc) return {};
     if (eventTag(tag) || tag=="InitVariables") return {a.doc,a.doc->children.size()};
     auto n=a.sel?a.sel:a.doc;
+    if (tag=="Condition") {
+        if (auto action=selectedAction(n)) return {action,0};
+    }
     if (tag=="Parameter" && (n->tag=="Command" || n->tag=="Select")) n=child(n,"Parameters");
     if (!n) return {};
     if (allowed(tag,n)) return {n,n->children.size()};
@@ -80,6 +87,32 @@ static std::pair<Node*,size_t> destination(App& a,const std::string& tag) {
     return {n->parent,n->index()+1};
 }
 static Node* place(App& a,std::unique_ptr<Node> n,Node* parent,size_t idx) {
+    // A direct test on Command is ignored by the interpreter. Keep its original
+    // position, XML tail and identity; the new group guards only this action.
+    if (n->tag=="Condition" && parent && parent->tag=="Command") {
+        auto action=parent;
+        auto outer=action->parent;
+        std::unique_ptr<Node> group(makeNode("Commands"));
+        if (!allowed("Commands",outer)) return nullptr;
+        group->parent=outer;
+        if (!fits(action,group.get()) || !fits(n.get(),group.get())) {
+            status(a,"Cannot add another level of nesting");
+            return nullptr;
+        }
+        a.flushFields();
+        a.pushUndo();
+        group->expanded=true;
+        group->text="CONDITIONS";
+        std::swap(group->tail,action->tail);
+        outer->children[action->index()]=group.get();
+        group->insertChild(0,n.get());
+        group->insertChild(1,action);
+        group.release();
+        a.sel=n.release();
+        a.refreshAll();
+        status(a,"New group: this condition guards only the selected action.");
+        return a.sel;
+    }
     if (!allowed(n->tag,parent) || !fits(n.get(),parent) || (n->tag=="Parameters" && child(parent,"Parameters"))) {
         status(a,"Choose a compatible parent for "+n->tag);
         return nullptr;
@@ -131,13 +164,14 @@ Node* App::insertCondition(bool nested) {
     if (sel->tag=="Condition") {
         if (nested) idx=sel->children.size();
         else { parent=sel->parent; idx=sel->index()+1; }
+    } else if (auto action=selectedAction(sel)) {
+        parent=action;
     } else {
         while (parent && !allowed("Condition",parent)) parent=parent->parent;
         if (!parent) return insertStructural("Conditions");
         while (idx<parent->children.size() && (parent->children[idx]->tag=="Parameters" || parent->children[idx]->tag=="Condition")) ++idx;
     }
     std::unique_ptr<Node> n(makeNode("Condition"));
-    n->text="true";
     n->setAttr("ReturnType","Boolean");
     return place(*this,std::move(n),parent,idx);
 }
@@ -150,14 +184,14 @@ Node* App::insertStructural(const std::string& tag) {
     if (tag=="Commands") n->text="NEW GROUP";
     else if (tag=="Conditions") {
         n->text="CONDITIONS";
-        add(n.get(),"Condition","true")->setAttr("ReturnType","Boolean");
+        n->expanded=true;
+        add(n.get(),"Condition")->setAttr("ReturnType","Boolean");
     } else if (tag=="Select") {
         n->setAttr("Lifetime","0");
         auto p=add(n.get(),"Parameters");
         argument(p,"EntityIDVariable","","\"SelectEntityID\"");
         argument(p,"EntityNrVariable","","\"SelectItemNr\"");
         argument(p,"SelectType","","\"Squad\"");
-        argument(p,"SolarSystem","","$System");
     } else if (tag=="Switch") n->setAttr("Lifetime","0");
     else if (tag=="OnDeath") n->text="\"entityid\"";
     else if (tag=="InitVariables") add(n.get(),"Commands","VARIABLES");
@@ -205,6 +239,14 @@ void App::duplicateSel() {
 void App::toggleRem() {
     if (!sel || sel==doc) return;
     flushFields();
+    if (hMain && sel->tag=="Condition" && sel->parent->tag!="Command" && !mutedBranch(sel) &&
+        !hasActiveTest(sel->parent,sel)) {
+        auto message=sel->parent->tag=="Condition"?
+            L"This is the last active nested test. The parent expression alone will be enough. Disable this test?":
+            L"This is the last active condition. The actions can run unconditionally on the next visit.\n\n"
+            L"To stop the actions, disable the whole group instead. Disable this condition?";
+        if (MessageBoxW(hMain,message,L"Disable last condition?",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES) return;
+    }
     pushUndo();
     if (sel->attr("Rem")=="1") sel->delAttr("Rem"); else sel->setAttr("Rem","1");
     updateTreeLabels(sel);

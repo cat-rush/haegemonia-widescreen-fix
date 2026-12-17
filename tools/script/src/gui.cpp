@@ -62,6 +62,18 @@ static Node* child(Node* n,const std::string& tag) {
     if (n) for (Node* c:n->children) if (c->tag==tag) return c;
     return nullptr;
 }
+static bool mutedBranch(const Node* n) {
+    for (;n;n=n->parent) if (n->attr("Rem")=="1") return true;
+    return false;
+}
+static bool hasActiveTest(const Node* parent,const Node* except=nullptr) {
+    for (auto n:parent->children)
+        if (n!=except && n->tag=="Condition" && n->attr("Rem")!="1") return true;
+    return false;
+}
+static std::string testLabel(const Node* n) {
+    return n->text.find_first_not_of(" \r\n\t")==std::string::npos?"(enter condition)":n->text;
+}
 static std::string parameter(const Node* n, const std::string& name) {
     for (auto p:n->children) if (p->tag=="Parameters")
         for (auto c:p->children) if (c->tag=="Parameter" && c->text==name) return c->attr("Value");
