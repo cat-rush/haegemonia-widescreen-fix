@@ -1,0 +1,60 @@
+<Script>
+<Commands>Shared skirmish variables<Include>../randomevents/legionsofiron.scp</Include>
+</Commands>
+<Commands>Names, events and heroes<Include>../randomevents/generateempirenames.scp</Include>
+<Include>../randomevents/randomevents.scp</Include>
+<Include>../randomevents/heroorganizer.scp</Include>
+</Commands>
+<Commands>Starting worlds<Select Lifetime="1">
+  <Parameters>
+    <Parameter Value="&quot;HMapEmpire&quot;">EntityIDVariable</Parameter>
+    <Parameter Value="&quot;HMapEmpireNr&quot;">EntityNrVariable</Parameter>
+    <Parameter Value="&quot;Empire&quot;">SelectType</Parameter>
+  </Parameters>
+  <Condition>IsRealEmpire($HMapEmpire)<Condition>NOT $HMapEmpire=&quot;rndattackers&quot;<Condition>NOT $HMapEmpire=&quot;Solons&quot;</Condition></Condition></Condition>
+  <Command Lifetime="1">Set<Parameters>
+    <Parameter Value="%HMapMax">Variable</Parameter>
+    <Parameter Type="All" Value="0">Value</Parameter>
+  </Parameters></Command>
+  <Select Lifetime="1">
+    <Parameters>
+      <Parameter Value="&quot;HMapPlanet&quot;">EntityIDVariable</Parameter>
+      <Parameter Value="&quot;HMapPlanetNr&quot;">EntityNrVariable</Parameter>
+      <Parameter Value="$HMapEmpire">OwnerID</Parameter>
+      <Parameter Value="&quot;Planet&quot;">SelectType</Parameter>
+    </Parameters>
+    <Condition>GetPopPlanet($HMapEmpire,$HMapPlanet)&gt;%HMapMax</Condition>
+    <Command Lifetime="1">Set<Parameters>
+      <Parameter Value="%HMapMax">Variable</Parameter>
+      <Parameter Type="All" Value="GetPopPlanet($HMapEmpire,$HMapPlanet)">Value</Parameter>
+    </Parameters></Command>
+    <Command Lifetime="1">Set<Parameters>
+      <Parameter Value="$HMapHome">Variable</Parameter>
+      <Parameter Type="All" Value="$HMapPlanet">Value</Parameter>
+    </Parameters></Command>
+  </Select>
+  <Commands>Largest populated colony<Condition>%HMapMax&gt;0</Condition>
+    <Commands>Human<Condition>GetEmpireRace($HMapEmpire)=&quot;human&quot;</Condition>
+      <Command Lifetime="1">SetPlanetType<Parameters>
+        <Parameter Type="String" Value="$HMapHome">PlanetID</Parameter>
+        <Parameter Type="String" Value="&quot;Terran&quot;">TypeID</Parameter>
+        <Parameter Type="String" Value="GenerateName(&quot;planetmodels1&quot;,0)">ModelID</Parameter>
+      </Parameters></Command>
+    </Commands>
+    <Commands>Kariak<Condition>GetEmpireRace($HMapEmpire)=&quot;kariak&quot;</Condition>
+      <Command Lifetime="1">SetPlanetType<Parameters>
+        <Parameter Type="String" Value="$HMapHome">PlanetID</Parameter>
+        <Parameter Type="String" Value="&quot;Desert&quot;">TypeID</Parameter>
+        <Parameter Type="String" Value="GenerateName(&quot;planetmodels2&quot;,0)">ModelID</Parameter>
+      </Parameters></Command>
+    </Commands>
+    <Commands>Darzok<Condition>GetEmpireRace($HMapEmpire)=&quot;darzok&quot;</Condition>
+      <Command Lifetime="1">SetPlanetType<Parameters>
+        <Parameter Type="String" Value="$HMapHome">PlanetID</Parameter>
+        <Parameter Type="String" Value="&quot;Rocky&quot;">TypeID</Parameter>
+        <Parameter Type="String" Value="GenerateName(&quot;planetmodels3&quot;,0)">ModelID</Parameter>
+      </Parameters></Command>
+    </Commands>
+  </Commands>
+</Select></Commands>
+</Script>

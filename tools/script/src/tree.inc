@@ -13,7 +13,7 @@ std::string App::labelOf(const Node* n) {
     std::string s=t;
     if (t=="Command" || t=="Commands") s=n->text.empty()?"("+t+")":n->text;
     else if (t=="Parameter") s=n->text+"  =  "+n->attr("Value");
-    else if (t=="Condition") s=w2u(conditionBadge(n))+"  "+n->text;
+    else if (t=="Condition") s=w2u(conditionBadge(n))+"  "+testLabel(n);
     else if (t=="Select") s="Select: "+stripQuotes(parameter(n,"SelectType"));
     else if (!n->text.empty()) s+=": "+n->text;
     if (s.size()>160) s=s.substr(0,157)+"...";
@@ -23,7 +23,7 @@ std::string App::labelOf(const Node* n) {
     return s;
 }
 static COLORREF colorOf(Node* n) {
-    for (auto p=n;p;p=p->parent) if (p->attr("Rem")=="1") return RGB(130,130,130);
+    if (mutedBranch(n)) return RGB(130,130,130);
     if (n->tag=="Condition") return RGB(158,83,0);
     if (eventTag(n->tag)) return RGB(132,44,154);
     if (scriptLink(n->tag)) return RGB(0,114,85);
@@ -222,8 +222,13 @@ static void dragTarget(App& a,POINT pt) {
     if (!a.i2n.count(item) || !TreeView_GetItemRect(a.hTree,item,&rc,FALSE)) return;
     auto target=a.i2n.at(item);
     bool after=pt.y>(rc.top+rc.bottom)/2;
-    bool inside=allowed(a.dragging->tag,target) && (target==a.doc ||
-                (pt.y>=rc.top+(rc.bottom-rc.top)/4 && pt.y<rc.bottom-(rc.bottom-rc.top)/4));
+    bool middle=pt.y>=rc.top+(rc.bottom-rc.top)/4 && pt.y<rc.bottom-(rc.bottom-rc.top)/4;
+    if (middle && a.dragging->tag=="Condition" && target->tag=="Command") {
+        SetCursor(LoadCursor(nullptr,IDC_NO));
+        status(a,"Drop the condition into a group. An action ignores a direct condition.");
+        return;
+    }
+    bool inside=allowed(a.dragging->tag,target) && (target==a.doc || middle);
     auto parent=inside?target:target->parent;
     if (!allowed(a.dragging->tag,parent) || !fits(a.dragging,parent)) { SetCursor(LoadCursor(nullptr,IDC_NO)); return; }
     a.dropParent=parent;

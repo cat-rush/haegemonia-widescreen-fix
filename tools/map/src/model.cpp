@@ -130,6 +130,8 @@ bool needsQuote(const std::string& s) {
     if (s.empty()) return true;
     if (s[0] == '#') return true;
     if (isNumber(s)) return false;
+    // Don't let the game's numeric tokenizer split identifiers like 7th_Sun.
+    if ((s[0]>='0' && s[0]<='9') || s[0]=='.' || s[0]=='-') return true;
     for (char c : s) {
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) continue;
         if (c == '_' || c == '.' || c == '/' || c == '\\' || c == '-') continue;

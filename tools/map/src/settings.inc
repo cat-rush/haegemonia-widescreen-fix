@@ -47,6 +47,27 @@ static void setDescriptions(Sec* root, const std::string& en, const std::string&
     root->key("MultiPlayerDesc")->vals.front().q=true;
 }
 
+// Keep the opt-out with the document and its undo snapshots. No game key is
+// needed and maps made before the checkbox retain the race-aware default.
+static const std::string baseOnlyMarker="; HMap.AdaptHomeToRace=0";
+
+static bool adaptHomeToRace(const Sec* root) {
+    return root->trailing.find(baseOnlyMarker)==std::string::npos;
+}
+
+static void setHomeAdaptation(Sec* root,bool on) {
+    if (on==adaptHomeToRace(root)) return;
+    auto& text=root->trailing;
+    if (on) {
+        auto pos=text.find(baseOnlyMarker),end=text.find('\n',pos);
+        text.erase(pos,end==std::string::npos?end:end+1-pos);
+    } else {
+        if (text.empty() || text.back()!='\n') text+="\r\n";
+        text+=baseOnlyMarker+"\r\n";
+    }
+    markDirty(root);
+}
+
 static std::string sharedKey(Sec* root,const std::string& en,const std::string& de) {
     // Some stock maps share a description key. Never replace their shared text.
     unsigned hash = 2166136261u;
@@ -116,7 +137,7 @@ struct GeneralSettings : Form {
         defs = r->sub("Empires");
         label("Map name",18,14,98); edit(10,r->val("MultiPlayerName"),122,14,248);
         label("Script",391,14,66); edit(11,r->val("Script"),461,14,328);
-        if (creating) SendMessageW(item(11),EM_SETCUEBANNER,TRUE,(LPARAM)L"Automatic: map name + .scp");
+        SendMessageW(item(11),EM_SETCUEBANNER,TRUE,(LPARAM)L"Automatic: map name + .scp");
         label("English text",18,48,102); edit(12,"",122,48,667);
         label("German text",18,80,102); edit(13,"",122,80,667);
         std::string ref = r->val("MultiPlayerDesc");
@@ -133,9 +154,12 @@ struct GeneralSettings : Form {
             SendMessageW(item(12+i),EM_SETCUEBANNER,TRUE,(LPARAM)(i ? L"Defaults to English" : L"Map description for the multiplayer menu"));
         }
         label("Portable maps show English. German is used by the optional shared GameText deployment.",122,106,667);
-        toggle(14,"Skirmish",122,138,124,r->val("Skirmish")=="1");
-        toggle(15,"Automatic victory",258,138,174,r->val("WinAutomaticly")=="1");
-        toggle(16,"Allow AI",446,138,115,r->val("AIEnabled")!="0");
+        toggle(14,"Skirmish",122,130,124,r->val("Skirmish")=="1");
+        toggle(15,"Automatic victory",258,130,174,r->val("WinAutomaticly")=="1");
+        toggle(16,"Allow AI",446,130,115,r->val("AIEnabled")!="0");
+        label("Default script",18,156,102);
+        toggle(19,"Adapt home planet type to race",122,156,259,adaptHomeToRace(r));
+        label("Off: shared scripts only. Custom scripts are kept.",391,156,398);
         label("Players",18,185,110); label("Empire name",143,185,190); label("Team",346,185,86);
         label("Race",444,185,108); label("Money",574,185,80); label("Color (RGB)",664,185,125);
         starting = r->vals("PlayerEmpireName");
@@ -196,7 +220,7 @@ struct GeneralSettings : Form {
         auto* r=creating?&initial:app->doc->root;
         std::string name=value(10), script=value(11), en,de;
         std::string first=creating?value(17):"";
-        if (creating && script.empty()) script=name+".scp";
+        if (script.empty()) script=name+".scp";
         if (creating && (!validLeaf(first) || !plainText(first) || first.find_first_of("[]#;,={}")!=std::string::npos ||
                          shortSys(first)!=first || lower(first)=="hyperspace" || lower(first)=="background"))
             return error("Enter a valid first system name without markup or the ' system' suffix.",17);
@@ -213,6 +237,7 @@ struct GeneralSettings : Form {
             int b=row(i), money;
             if (!checked(b)) continue;
             COLORREF color;
+            if (specialEmpire(ids[i])) return error("Special empires cannot be playable. Check PlayerEmpireName.",b);
             if (!plainText(value(b+1)) || value(b+1).empty()) return error("Enter an ASCII empire name.",b+1);
             if (!intValue(value(b+4),0,2147483647,money)) return error("Enter a non-negative amount.",b+4);
             if (!rgbValue(value(b+5),color)) return error("Color needs three values from 0 to 255.",b+5);
@@ -235,6 +260,7 @@ struct GeneralSettings : Form {
         changeValue(r,"Script",script);
         if (edited)
             setDescriptions(r,en.empty()?name:en,de);
+        setHomeAdaptation(r,checked(19));
         for (auto [id,k] : {std::pair<int,const char*>{14,"Skirmish"},{15,"WinAutomaticly"},{16,"AIEnabled"}}) {
             bool on = id==16 ? r->val(k)!="0" : r->val(k)=="1";
             if (on!=checked(id)) r->setVal(k,checked(id)?"1":"0");
@@ -247,12 +273,7 @@ struct GeneralSettings : Form {
             Sec* e=em->sub(ids[i]);
             if (!e) {
                 e=makeEmpire(ids[i],i); e->parent=em; em->secs.push_back(e); markDirty(em);
-                if (auto* ind=em->sub("INDEPENDENT")) {
-                    auto v=ind->vals("Neutral");
-                    if (std::none_of(v.begin(),v.end(),[&](auto& s){return lower(s)==lower(ids[i]);})) {
-                        v.push_back(ids[i]); ind->setVals("Neutral",v);
-                    }
-                }
+                addNeutralRelation(em,ids[i]);
             }
             if (!e->sub("Name") || e->sub("Name")->val("english")!=value(b+1)) setLabel(e,value(b+1));
             changeValue(e,"Team",value(b+2)); changeValue(e,"Race",value(b+3)); changeValue(e,"Money",value(b+4));

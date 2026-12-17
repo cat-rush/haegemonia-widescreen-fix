@@ -34,7 +34,8 @@ int main() {
     scp::Node* sel = app.insertStructural("Select");
     CHECK(sel && sel->tag == "Select" && sel->parent == grp, "Select inserted as sibling of the command (not inside Parameters)");
     CHECK(sel->attr("Lifetime") == "0" && countTag(sel, "Parameters") == 1, "Select Lifetime=0 with Parameters");
-    CHECK(sel->children[0]->children.size() == 4, "Select has 4 default filter params");
+    CHECK(sel->children[0]->children.size() == 3 && app.serialize().find("$System")==std::string::npos,
+          "Select needs no external system variable");
 
     app.sel = sel;
     scp::Node* condGrp = app.insertStructural("Commands");
@@ -51,18 +52,21 @@ int main() {
     auto nested = app.insertCondition(true);
     auto alternative = app.insertCondition();
     CHECK(nested->parent == cond && alternative->parent == cond, "nested alternatives share their parent");
-    CHECK(app.labelOf(cond) == "IF  true" && app.labelOf(cond2) == "OR  true" &&
-          app.labelOf(nested) == "AND  true" && app.labelOf(alternative) == "OR  true",
+    CHECK(cond->text.empty() && cond2->text.empty() && nested->text.empty() && alternative->text.empty(),
+          "incomplete conditions never default to true");
+    cond->text="^A"; nested->text="^B"; alternative->text="^C"; cond2->text="^D";
+    CHECK(app.labelOf(cond) == "IF  ^A" && app.labelOf(cond2) == "OR  ^D" &&
+          app.labelOf(nested) == "AND  ^B" && app.labelOf(alternative) == "OR  ^C",
           "(A AND (B OR C)) OR D");
     app.sel = nested;
     app.toggleRem();
-    CHECK(app.labelOf(alternative) == "AND  true", "first enabled nested test requires its parent");
+    CHECK(app.labelOf(alternative) == "AND  ^C", "first enabled nested test requires its parent");
     app.toggleRem();
 
     app.sel = condGrp;
     scp::Node* win = app.insertCommand("Win");
     CHECK(win->parent == condGrp, "Win appended into selected group");
-    CHECK(app.moveNodeTo(win, condGrp, 1) && app.labelOf(cond2) == "OR  true",
+    CHECK(app.moveNodeTo(win, condGrp, 1) && app.labelOf(cond2) == "OR  ^D",
           "intervening action does not split sibling alternatives");
     size_t cgBefore = condGrp->children.size();
     CHECK(app.moveNodeTo(win, app.doc, 0), "moveNodeTo root-level");
@@ -70,6 +74,7 @@ int main() {
 
     CHECK(!app.moveNodeTo(win, win, 0), "cannot move node into itself");
     CHECK(!app.moveNodeTo(grp, cmd, 0), "cannot move into descendant");
+    CHECK(!app.moveNodeTo(cond, cmd, 0), "cannot move a condition directly under an action");
 
     app.sel = cmd;
     size_t gBefore = grp->children.size();
@@ -115,6 +120,26 @@ int main() {
     fs::remove(fs::u8path(xml));
     fs::remove(fs::u8path(packed));
     CHECK(fs::remove(tmp), "no save artifacts left behind");
+
+    scp::App guarded;
+    guarded.newDoc();
+    auto group=guarded.sel;
+    auto action=guarded.insertCommand("Win");
+    action->tail="<!--keep this here-->\n";
+    auto other=guarded.insertCommand("Message");
+    guarded.sel=action;
+    auto before=guarded.serialize();
+    auto test=guarded.insertCondition();
+    CHECK(test && test->parent->tag=="Commands" && test->parent==action->parent &&
+          group->children[0]==test->parent && group->children[1]==other && !countTag(action,"Condition"),
+          "one action wrapped, preserving sibling order");
+    CHECK(test->parent->tail=="<!--keep this here-->\n", "parent text stays outside the guard");
+    guarded.doUndo(false);
+    CHECK(guarded.serialize()==before && guarded.sel->text=="Win", "undo guard in one operation");
+    guarded.doUndo(true);
+    CHECK(guarded.sel->tag=="Condition" && guarded.sel->text.empty(), "redo restores the blank guard");
+    auto block=guarded.insertStructural("Conditions");
+    CHECK(block && block->children.at(0)->text.empty(), "condition blocks also start blank");
 
     printf(fails ? "FAILURES: %d\n" : "ALL OK\n", fails);
     return fails;

@@ -105,7 +105,7 @@ static std::unique_ptr<Sec> duplicateSystem(App* a, Sec* src, const std::string&
     for (auto* e:a->entitiesOf(copy.get())) {
         auto kind=canonicalBase(e->val("Base"));
         if (kind=="JumpNode") { eraseSection(e); continue; }
-        if (kind=="Planet" || kind=="PlanetMoon") e->delKey("Scale");
+        if (worldBase(kind) && !validScale(e)) sizeWorld(e);
         auto old=lower(e->name);
         std::string base=idPart(name)+"_"+idPart(e->name), id=base;
         for (int n=2;findByName(a->doc->root,id) || ents->sub(id);n++) id=base+"_"+std::to_string(n);
@@ -148,6 +148,12 @@ static std::unique_ptr<Sec> generateSystem(App* a, const Draft& d, std::string& 
     if (d.inner>=d.outer || d.small>d.large) return fail("Check the orbit and diameter ranges.");
     if ((d.moons && !d.planets) || d.rings>d.planets || d.planets<(int)d.homes.size())
         return fail("Add enough planets for the requested homes, moons and rings.");
+    auto* definitions=a->doc->root->sub("Empires");
+    for (const auto& id:d.homes) {
+        auto* empire=definitions?definitions->sub(id):nullptr;
+        if (!empire || specialEmpire(id) || empire->val("IsRealEmpire")!="1" || empire->val("IsRandomEmpire")=="1")
+            return fail("Invalid player for a home world: "+id+". Check General settings.");
+    }
     auto* types=a->doc->root->sub("Planet types");
     std::vector<Sec*> options;
     if (types) for (auto* t:types->secs) if (t->sub("PlanetModelInfo") && !t->sub("PlanetModelInfo")->secs.empty()) options.push_back(t);
@@ -175,18 +181,18 @@ static std::unique_ptr<Sec> generateSystem(App* a, const Draft& d, std::string& 
     light->setVals("Specular",{"240","200","245"});
     auto* ents=sys->addSub("Entities");
     std::vector<Point> occupied, centers;
-    auto entity=[&](const std::string& base,const std::string& suffix,Point p,std::string scale) {
+    auto entity=[&](const std::string& base,const std::string& suffix,Point p,std::string scale="") {
         auto stem=idPart(d.name)+"_"+suffix, id=stem;
         for (int i=2;findByName(a->doc->root,id)||ents->sub(id);++i) id=stem+"_"+std::to_string(i);
         auto* e=ents->addSub(id);
         e->setVal("Base",base); e->setVal("Owner","NONE");
         e->setVals("Pos",{fmtN(p.x),fmtN(p.y),fmtN(p.z)});
         e->setVals("Rot",{"0","0","0","0"});
-        if (!scale.empty()) e->setVals("Scale",{scale,scale,scale});
+        if (!worldBase(base)) setScale(e,scale.empty()?defaultScale(base):scale);
         return e;
     };
-    entity(bg,"background",{},"100")->setVal("Race","NONE");
-    auto* star=entity(starBase,"sun",origin,defaultScale(starBase));
+    entity(bg,"background",{})->setVal("Race","NONE");
+    auto* star=entity(starBase,"sun",origin);
     setLabel(star,d.name); sys->setVal("Sun",star->name);
     // Prefer open space for worlds. Moons and resource groups instead sample a
     // small neighborhood of their parent/anchor, with the same hard constraints.
@@ -258,16 +264,16 @@ static std::unique_ptr<Sec> generateSystem(App* a, const Draft& d, std::string& 
         } else if (!place(p,nullptr,true)) return fail(crowded);
         std::string label=moon?names.moon(parent,++moonCounts[parent]):names.planet(i);
         auto& models=type->sub("PlanetModelInfo")->secs;
-        auto* e=entity(moon?"PlanetMoon":"Planet",(moon?"moon":"planet")+std::to_string(moon?i-d.planets+1:i+1),p,"");
+        auto* e=entity(moon?"PlanetMoon":"Planet",(moon?"moon":"planet")+std::to_string(moon?i-d.planets+1:i+1),p);
         setLabel(e,label); e->setVal("Type",type->name);
         e->setVal("PlanetModelInfoName",models[number(0,(int)models.size()-1)]->name);
         e->setVal("Diameter",std::to_string(diameter)); e->setVal("Population",home?"3000":"0");
+        sizeWorld(e);
         e->setVal("Race",home?"Human":"NONE");
         if (home) {
             e->setVal("Owner",d.homes[i]);
-            auto* defs=a->doc->root->sub("Empires");
-            auto* empire=defs?defs->sub(d.homes[i]):nullptr;
-            if (empire && !empire->val("Race").empty() && lower(empire->val("Race"))!="selectable")
+            auto* empire=definitions->sub(d.homes[i]);
+            if (!empire->val("Race").empty() && lower(empire->val("Race"))!="selectable")
                 e->setVal("Race",empire->val("Race"));
         }
         e->setVal("OrbitsAround",moon?worlds[parent]->name:star->name);
@@ -309,7 +315,7 @@ static std::unique_ptr<Sec> generateSystem(App* a, const Draft& d, std::string& 
         bool mine=resources[i]<d.mines;
         sites[resources[i]]=p;
         auto base=std::string(mine?"MineableAsteroid":"Wreck")+std::to_string(number(1,mine?4:3));
-        auto* e=entity(base,"resource"+std::to_string(i+1),p,"1");
+        auto* e=entity(base,"resource"+std::to_string(i+1),p);
         e->setVal(mine?"Capacity":"Money",mine?std::to_string(d.capacity):"1000");
     }
     if (d.fields || d.storm!=Draft::None) {
@@ -317,7 +323,7 @@ static std::unique_ptr<Sec> generateSystem(App* a, const Draft& d, std::string& 
         if (!planFields(d,origin,occupied,sites,objects))
             return fail("Not enough room for the requested asteroid fields or nebula. Try fewer fields, smaller separation or a wider orbit band.");
         for (const auto& obj:objects) {
-            auto* e=entity(obj.base,obj.id,obj.pos,"1");
+            auto* e=entity(obj.base,obj.id,obj.pos);
             setLabel(e,"0");
             if (obj.base.rfind("Asteroida",0)==0) {
                 auto* spin=e->addSub("AutoRotation");

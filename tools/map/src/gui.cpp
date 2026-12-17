@@ -1,5 +1,7 @@
 #include "gui.hpp"
 #include "validate.hpp"
+#include "stock.hpp"
+#include "../../script/src/inflate.hpp"
 #include <commdlg.h>
 #include <objidl.h>
 #include <shlobj.h>
@@ -50,7 +52,7 @@ enum {
     IDM_NEW = 1000, IDM_OPEN, IDM_SAVE, IDM_SAVEAS, IDM_DEPLOY, IDM_EXIT,
     IDM_UNDO, IDM_REDO, IDM_DEL, IDM_COPY, IDM_PASTE,
     IDM_ADD_PLANET, IDM_ADD_SUN, IDM_ADD_AST, IDM_ADD_WRECK, IDM_ADD_JUMP, IDM_ADD_ROUTE, IDM_ADD_EMPIRE,
-    IDM_VALIDATE, IDM_ABOUT,
+    IDM_VALIDATE, IDM_ABOUT, IDM_REPAIR,
     IDM_SETTINGS = 1041, IDM_SYSTEMS, IDM_GALAXY, IDM_BALANCE, IDM_DRAFT, IDM_PORTABLE, IDM_LOCALIZED,
     IDM_T_EXPAND = 1100, IDM_T_COLLAPSE, IDM_T_EXPANDALL, IDM_T_COLLAPSEALL, IDM_T_DEL,
     IDB_ROWDEL = 5000, IDB_ROWAUX = 6000,
@@ -142,7 +144,7 @@ static COLORREF ownerColor(const std::string& o) {
     if (o == "Empire4") return RGB(230, 200, 60);
     if (o == "Empire5") return RGB(230, 130, 60);
     if (o == "Empire6") return RGB(190, 90, 220);
-    if (o.empty() || o == "NONE") return RGB(145, 145, 145);
+    if (o.empty() || lower(o) == "none") return RGB(145, 145, 145);
     return hsv((double)(std::hash<std::string>{}(o) % 360), 0.7, 0.85);
 }
 
@@ -243,7 +245,7 @@ std::vector<Sec*> App::systems() {
     Sec* ss = doc->root->sub("Solar systems");
     if (!ss) return out;
     for (Sec* s : ss->secs)
-        if (s->name != "HyperSpace") out.push_back(s);
+        if (lower(s->name) != "hyperspace") out.push_back(s);
     return out;
 }
 
@@ -383,7 +385,7 @@ static std::string zoomText(double pixelsPerUnit) {
 void App::updateStatus() {
     if (!hStatus) return;
     bool hasDoc = doc != nullptr;
-    for (int id:{IDM_SAVE,IDM_SAVEAS,IDM_DEPLOY,IDM_PORTABLE,IDM_LOCALIZED,IDM_VALIDATE,IDM_ADD_ROUTE})
+    for (int id:{IDM_SAVE,IDM_SAVEAS,IDM_DEPLOY,IDM_PORTABLE,IDM_LOCALIZED,IDM_VALIDATE,IDM_ADD_ROUTE,IDM_REPAIR})
         EnableMenuItem(GetMenu(hMain),id,MF_BYCOMMAND|(hasDoc?MF_ENABLED:MF_GRAYED));
     EnableWindow(GetDlgItem(hCanvas,IDC_ROTATE_VIEW),hasDoc);
     EnableWindow(cboSys,hasDoc);
@@ -422,6 +424,7 @@ void App::pushUndo() {
 
 void App::doUndo(bool redoMode) {
     if (!doc) return;
+    flushRows(true);
     auto& from = redoMode ? redo : undo;
     auto& to = redoMode ? undo : redo;
     if (from.empty()) return;
@@ -499,6 +502,38 @@ void App::syncRows(const char* field) {
 }
 
 static void refreshModels(App* app, Sec* planet);
+static std::string catOf(const std::string& b);
+
+static std::string localOrbit(Sec* entities,const std::string& base,double x,double y,Sec* self=nullptr) {
+    auto sun=entities->parent->val("Sun");
+    std::string star,nearest;
+    double best=1e30;
+    for (auto* e:entities->secs) {
+        if (e==self) continue;
+        auto kind=canonicalBase(e->val("Base"));
+        if (catOf(kind)=="sun" && (star.empty() || lower(e->name)==lower(sun))) star=e->name;
+        if (base=="PlanetMoon" && kind=="Planet") {
+            double d=hypot(atof(e->val("Pos",0).c_str())-x,atof(e->val("Pos",1).c_str())-y);
+            if (d<best) { best=d; nearest=e->name; }
+        }
+    }
+    return nearest.empty()?star:nearest;
+}
+
+// A base switch is a conversion, not a copy. In particular a rock's arbitrary
+// XYZ scale must not follow it into a mine, nor a sky's 100x into hyperspace.
+static void changeEntityBase(Sec* e,const std::string& before,const std::string& after) {
+    if (before==after || !isKnownBase(after)) return;
+    if (worldBase(after)) {
+        if (!e->hasKey("Diameter")) e->setVal("Diameter",after=="Planet"?"2000":"1000");
+        sizeWorld(e);
+        e->setVal("OrbitsAround",localOrbit(e->parent,after,atof(e->val("Pos",0).c_str()),atof(e->val("Pos",1).c_str()),e));
+    } else if (fixedScale(after) || catOf(before)!=catOf(after) || mineBase(before)!=mineBase(after) ||
+               catOf(after)=="sun" || !validScale(e)) setScale(e,defaultScale(after));
+    if (mineBase(before) && !mineBase(after)) e->delKey("Capacity");
+    if (mineBase(after) && !e->hasKey("Capacity")) e->setVal("Capacity","10000");
+    if (catOf(after)=="wreck" && !e->hasKey("Money")) e->setVal("Money","1000");
+}
 static bool listField(const std::string& key) {
     static const std::set<std::string> fields = {"Pos", "Rot", "Scale", "PlayerStartPos", "PlayerEmpireName",
         "Ambient", "Diffuse", "Specular", "Position", "Color", "Neutral", "RotateAxis"};
@@ -515,6 +550,8 @@ void App::flushRows(bool recordUndo) {
     if (chg && recordUndo && !liveDirty) pushUndo();
     bool headerChanged = false;
     Sec* typeChanged = nullptr;
+    Sec *converted=nullptr,*resized=nullptr,*unowned=nullptr;
+    std::string previousBase;
     for (auto& r : rows) {
         if (r.fname.empty() || !r.owner) continue;
         std::string sn = r.fname, kn = r.fname;
@@ -523,16 +560,24 @@ void App::flushRows(bool recordUndo) {
         Sec* t = dot == std::string::npos ? r.owner : r.owner->sub(sn);
         std::string text = trim(getW(r.ed));
         if (r.displayed == text) continue;
+        // Don't release a colony or inherit an intermediate type while the user
+        // is still typing. Selection, focus loss and saving all commit the row.
+        if (!recordUndo && (kn=="Owner" || kn=="Base")) continue;
         r.displayed = text;
         if (kn == "Base") baseChanged = true;
-        // Retain original stock fields on a no-op edit. Resized bodies use only Diameter.
-        if (kn=="Diameter" || kn=="Base") {
-            auto base=canonicalBase(kn=="Base"?text:r.owner->val("Base"));
-            if (base=="Planet" || base=="PlanetMoon") r.owner->delKey("Scale");
+        if (t && t->parent && t->parent->name=="Entities") {
+            if (kn=="Base") { converted=t; previousBase=canonicalBase(t->val("Base")); }
+            if (kn=="Diameter") resized=t;
+            if (kn=="Owner" && (text.empty() || lower(text)=="none")) {
+                unowned=t;
+                text="NONE";
+            }
         }
         if (kn == "Type") typeChanged = r.owner;
         if (t == doc->root) headerChanged = true;
-        if (text.empty()) {
+        if (text.empty() && kn=="Flare" && t && t->parent && t->parent->name=="Empires") {
+            t->setVal(kn,"");
+        } else if (text.empty()) {
             if (t && t->key(kn)) {
                 if (selKey == t->key(kn)) selKey = nullptr;
                 t->delKey(kn);
@@ -545,6 +590,18 @@ void App::flushRows(bool recordUndo) {
         }
     }
     if (chg) {
+        if (converted) {
+            changeEntityBase(converted,previousBase,canonicalBase(converted->val("Base")));
+            syncRows("Scale");
+        }
+        if (resized && worldBase(canonicalBase(resized->val("Base")))) sizeWorld(resized);
+        if (unowned) {
+            if (worldBase(canonicalBase(unowned->val("Base")))) {
+                unowned->setVal("Population","0"); unowned->setVal("Race","NONE");
+                syncRows("Population"); syncRows("Race");
+            }
+            syncRows("Owner");
+        }
         if (typeChanged) refreshModels(this,typeChanged);
         if (headerChanged) rebuildTree(); // deleting a header can invalidate all deque key pointers
         for (auto& r : rows)
@@ -649,7 +706,7 @@ void App::rebuildInspector() {
         baseOwner = selKeyOwner;
     } else if (sel) {
         baseOwner = sel;
-        bool isEnt = sel->hasKey("Base") && sel->parent && sel->parent->name == "Entities";
+        bool isEnt = sel->parent && sel->parent->name == "Entities";
         if (isEnt) fields = entityFields(canonicalBase(sel->val("Base")));
         else if (sel->val("Base") == "SolarSystem") fields = systemFields(sel->name == "HyperSpace");
         else if (sel->parent && sel->parent->name == "Empires") fields = empireFields(sel->name);
@@ -717,7 +774,11 @@ void App::rebuildInspector() {
             setW(r.ed, joinComma(cur));
         }
         r.del = CreateWindowExW(0, L"BUTTON", L"x", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, hIns, (HMENU)(INT_PTR)(IDB_ROWDEL + i), inst, nullptr);
-        if (!r.k || fixedBase) ShowWindow(r.del, SW_HIDE);
+        bool required = (isEnt && (kn=="Base" || kn=="Owner" || kn=="Scale" || kn=="Diameter" || kn=="Population")) ||
+            (baseOwner->parent && baseOwner->parent->name=="Empires" &&
+             (kn=="Logo" || kn=="LogoMdl" || kn=="Money" || kn=="Color" || kn=="Flare" || kn=="Race" ||
+              kn=="IsRealEmpire" || kn=="IsRealEmpireOrIndependent"));
+        if (!r.k || fixedBase || required) ShowWindow(r.del, SW_HIDE);
         for (HWND c : {r.lbl, r.ed, r.del}) SendMessageW(c, WM_SETFONT, (WPARAM)hFont, FALSE);
         // A combo can display the list's casing instead of the original spelling.
         r.displayed = trim(getW(r.ed));
@@ -945,15 +1006,6 @@ static std::string basePrefix(const std::string& base) {
 
 #include "names.inc"
 
-static std::string defaultScale(const std::string& base) {
-    if (base == "Sun") return "0.45";
-    if (base == "RedSunFlare") return "0.7";
-    if (base == "BlueSun") return "1.5";
-    if (base.rfind("Background", 0) == 0 || base == "HyperSpaceBack") return "100";
-    if (base.rfind("Ring_", 0) == 0 || base == "SaturnRing") return "40";
-    return "1";
-}
-
 void App::addEntity(const std::string& base) {
     if (!doc) {
         MessageBoxW(hMain, L"No map loaded.", L"Add entity", MB_ICONWARNING);
@@ -962,8 +1014,9 @@ void App::addEntity(const std::string& base) {
     addEntityAt(base, panX + (double)(rand() % 4000 - 2000), panY + (double)(rand() % 4000 - 2000));
 }
 
-void App::addEntityAt(const std::string& base, double wx, double wy) {
+void App::addEntityAt(const std::string& requested, double wx, double wy) {
     if (!doc || !curSys) return;
+    auto base=canonicalBase(requested);
     flushRows(true);
     pushUndo();
     Sec* ents = curSys->sub("Entities");
@@ -984,25 +1037,20 @@ void App::addEntityAt(const std::string& base, double wx, double wy) {
         std::string type = "LIFELESS";
         if (pt && !pt->secs.empty()) type = pt->secs[0]->name;
         e->setVal("Type", type);
-        e->setVal("PlanetModelInfoName", "T1");
+        auto models=optionsFor(this,"PlanetModelInfoName",e);
+        e->setVal("PlanetModelInfoName", models.empty()?"0":models.front());
         e->setVal("Diameter", base == "Planet" ? "2000" : "1000");
+        sizeWorld(e);
         e->setVal("Population", "0");
-        std::string parent=curSys->val("Sun");
-        if (base=="PlanetMoon") {
-            double best=1e30;
-            for (auto* other:ents->secs) if (canonicalBase(other->val("Base"))=="Planet") {
-                double d=hypot(atof(other->val("Pos",0).c_str())-wx,atof(other->val("Pos",1).c_str())-wy);
-                if (d<best) { best=d; parent=other->name; }
-            }
-        }
+        auto parent=localOrbit(ents,base,wx,wy,e);
         if (!parent.empty()) e->setVal("OrbitsAround",parent);
         e->setVal("Race", "NONE");
         Sec* ar = e->addSub("AutoRotation");
         ar->setVal("RotateSpeed", "1");
         ar->setVals("RotateAxis", {"0", "0", "1"});
     } else {
-        std::string sc=defaultScale(base);
-        e->setVals("Scale", {sc,sc,sc});
+        setScale(e,defaultScale(base));
+        if (catOf(base)=="background") e->setVal("Race","NONE");
     }
     if (base == "JumpNode") {
         e->setVal("OtherNode", "0");
@@ -1057,6 +1105,7 @@ void App::deleteNode(Sec* e) {
 
 void App::copySel() {
     if (!sel || !sel->hasKey("Base") || !sel->parent || sel->parent->name != "Entities") return;
+    flushRows(true);
     if (clipboard) delete clipboard;
     clipboard = sel->clone();
     clipboard->parent = nullptr;
@@ -1066,12 +1115,13 @@ void App::copySel() {
 void App::pasteSel() {
     if (!clipboard || !doc || !curSys) return;
     flushRows(true);
+    pushUndo();
     Sec* ents = curSys->sub("Entities");
     if (!ents) ents = curSys->addSub("Entities");
-    pushUndo();
     Sec* n = clipboard->clone();
     auto kind=canonicalBase(n->val("Base"));
-    if (kind=="Planet" || kind=="PlanetMoon") n->delKey("Scale");
+    if (worldBase(kind) && !validScale(n)) sizeWorld(n);
+    if (kind=="JumpNode") n->setVal("OtherNode","0");
     n->order = 0;
     std::string base = n->name;
     std::string id = base + "_copy";
@@ -1081,6 +1131,9 @@ void App::pasteSel() {
     std::vector<std::string> p = n->vals("Pos");
     if (p.size() >= 3) {
         n->setVals("Pos", {fmtN(atof(p[0].c_str()) + 2000), fmtN(atof(p[1].c_str()) + 2000), p[2]});
+    }
+    if (worldBase(kind) && !ents->sub(n->val("OrbitsAround"))) {
+        n->setVal("OrbitsAround",localOrbit(ents,kind,atof(n->val("Pos",0).c_str()),atof(n->val("Pos",1).c_str())));
     }
     n->parent = ents;
     ents->secs.push_back(n);
@@ -1290,27 +1343,36 @@ static void remapJump(App* a, JumpSpot sp, Sec* dstSys) {
     setLabel(sp.b,nb+" >> "+na);
 }
 
+static void addNeutralRelation(Sec* em,const std::string& id) {
+    auto* ind=em->sub("INDEPENDENT");
+    if (!ind) return;
+    auto v=ind->vals("Neutral");
+    for (auto& other:v) if (lower(other)==lower(id)) return;
+    v.push_back(id);
+    ind->setVals("Neutral",v);
+}
+
 void App::addEmpire() {
     if (!doc) return;
     flushRows(true);
     Sec* em = doc->root->sub("Empires");
-    if (!em) em = doc->root->addSub("Empires");
-    int n = 1;
-    for (Sec* s : em->secs)
-        if (s->name.rfind("Empire", 0) == 0 && s->name.size() > 6) {
-            int v = atoi(s->name.c_str() + 6);
-            if (v >= n) n = v + 1;
-        }
-    std::string id = "Empire" + std::to_string(n);
+    auto pn=doc->root->vals("PlayerEmpireName");
+    int n=1;
+    while (em && n<=8 && em->sub("Empire"+std::to_string(n))) ++n;
+    std::string id="Empire"+std::to_string(n);
+    auto listed=std::find_if(pn.begin(),pn.end(),[&](auto& s){return lower(s)==lower(id);});
+    if (n>8 || (listed==pn.end() && pn.size()>=8)) {
+        MessageBoxW(hMain,L"All eight slots are in use. Review players in General settings.",L"Add empire",MB_ICONINFORMATION);
+        return;
+    }
     pushUndo();
+    if (!em) em=doc->root->addSub("Empires");
     Sec* e = makeEmpire(id, n - 1);
     e->parent = em;
     em->secs.push_back(e);
     markDirty(em);
-    std::vector<std::string> pn = doc->root->vals("PlayerEmpireName");
-    bool have = false;
-    for (auto& p : pn) if (p == id) have = true;
-    if (!have) {
+    addNeutralRelation(em,id);
+    if (listed==pn.end()) {
         pn.push_back(id);
         doc->root->setVals("PlayerEmpireName", pn);
     }
@@ -1568,13 +1630,14 @@ static std::vector<std::string> optionsFor(App* a, const std::string& fname, Sec
         if (a->doc) {
             Sec* rc = a->doc->root->sub("Races");
             if (rc) for (Sec* s : rc->secs) out.push_back(s->name);
+            if (owner && owner->parent && owner->parent->name=="Empires" && !specialEmpire(owner->name)) addUnique(out,"SELECTABLE");
         }
     } else if (fname == "Owner") {
         if (a->doc) {
             Sec* em = a->doc->root->sub("Empires");
             if (em) for (Sec* s : em->secs) out.push_back(s->name);
         }
-        addUnique(out, "NONE");
+        if (std::none_of(out.begin(),out.end(),[](auto& s){return lower(s)=="none";})) out.push_back("NONE");
     } else if (fname == "OrbitsAround" || fname == "Sun") {
         Sec* sys = owner;
         while (sys && sys->val("Base") != "SolarSystem") sys = sys->parent;
@@ -1623,9 +1686,8 @@ static void refreshModels(App* a, Sec* planet) {
     }
 }
 
-static Sec* copyFriendsSection(const std::string& gameDir, const std::string& name) {
-    std::string p = gameDir + "\\Game_Inf\\Levels\\Level Multiplayer Nova\\level.inf";
-    if (!fileExists(p)) p = gameDir + "\\Game_Inf\\Levels\\Level Multiplayer Friends\\level.inf";
+static std::unique_ptr<Doc> stockFriends() {
+    std::string p = gameLevelsDir() + "\\Level Multiplayer Friends\\level.inf";
     if (!fileExists(p)) return nullptr;
     std::string text = readFile(p);
     if (isBinaryInf(text)) {
@@ -1634,25 +1696,31 @@ static Sec* copyFriendsSection(const std::string& gameDir, const std::string& na
         text = decodeCopy(tool, p);
     }
     if (isBinaryInf(text) || text.empty()) return nullptr;
-    Doc* d;
-    try { d = parse(text); } catch (const std::exception&) { return nullptr; }
-    Sec* s = d->root->sub(name);
-    Sec* c = s ? s->clone() : nullptr;
-    delete d;
-    return c;
+    std::unique_ptr<Doc> d;
+    try { d.reset(parse(text)); } catch (const std::exception&) { return nullptr; }
+    for (auto& issue:validate(d.get())) if (issue.error) return nullptr;
+    auto* em=d->root->sub("Empires");
+    for (auto id:{"NONE","Alien","rndattackers","INDEPENDENT"}) if (!em->sub(id)) return nullptr;
+    return d;
+}
+
+static Sec* appendClone(Sec* parent,Sec* source) {
+    auto* copy=source->clone();
+    copy->order=0;
+    copy->parent=parent;
+    parent->secs.push_back(copy);
+    markDirty(parent);
+    return copy;
 }
 
 static Sec* makeEmpire(const std::string& id, int idx) {
     Sec* e = new Sec(id);
     e->setVal("Base", "Empire");
+    // General settings puts active players first. The ID, not the row, owns the slot.
+    if (empireSlot(id)>=0) idx=empireSlot(id);
     int n = idx + 1;
-    if (n <= 3) {
-        e->setVal("Logo", "gfx\\interface\\Ikonok\\Multiplayer" + std::to_string(n) + "\\multiplayer_ikon.tga");
-        e->setVal("LogoMdl", "gfx/interface/Ikonok/Multiplayer" + std::to_string(n) + "/Multiplayer.bmod");
-    } else {
-        e->setVal("Logo", "gfx\\interface\\Ikonok\\Multiplayer1\\multiplayer_ikon.tga");
-        e->setVal("LogoMdl", "gfx/interface/Ikonok/Multiplayer1/Multiplayer.bmod");
-    }
+    e->setVal("Logo", "gfx\\\\interface\\\\Ikonok\\\\Multiplayer" + std::to_string(n) + "\\\\multiplayer_ikon.tga");
+    e->setVal("LogoMdl", "gfx/interface/Ikonok/Multiplayer" + std::to_string(n) + "/Multiplayer.bmod");
     e->setVal("MaxFuel", "2");
     static const char* colors[] = {"246,0,0", "64,211,64", "74,74,255", "255,210,0", "255,128,0", "200,0,255", "158,29,120", "64,196,220"};
     e->setVals("Color", splitComma(colors[idx % 8]));
@@ -1669,15 +1737,9 @@ static Sec* makeEmpire(const std::string& id, int idx) {
     static const char* rl[] = {"Game_inf/ResearchLists/HumanStandard.inf", "Game_inf/ResearchLists/DarzokStandard.inf", "Game_inf/ResearchLists/KariakStandard.inf"};
     e->setVal("ResearchList", rl[idx % 3]);
     e->setVal("AIMode", "Occupancy");
-    // General settings lists active empires first, so the row can differ from the slot.
-    int slot=idx;
-    if (id.size()==7 && lower(id.substr(0,6))=="empire" && id[6]>='1' && id[6]<='8')
-        slot=id[6]-'1';
-    if (slot>=0 && slot<8) {
-        char key[24];
-        snprintf(key,sizeof(key),"#iNEW_EMPIRE%02d#",8+slot);
-        setLabel(e,key);
-    } else setLabel(e,id);
+    char key[24];
+    snprintf(key,sizeof(key),"#iNEW_EMPIRE%02d#",8+idx);
+    setLabel(e,key);
     e->addSub("Invention states");
     return e;
 }
@@ -1685,15 +1747,12 @@ static Sec* makeEmpire(const std::string& id, int idx) {
 static std::unique_ptr<Doc> makeNewMap(HWND parent, const std::string& name, const std::string& sysName,
                                        const std::vector<std::string>& emps) {
     int players=(int)emps.size();
-    std::string gd = App::w2u(kGameDir);
-    Sec* pt = copyFriendsSection(gd, "Planet types");
-    Sec* rc = copyFriendsSection(gd, "Races");
-    if (!pt || !rc) {
-        MessageBoxW(parent, L"Could not load [Planet types]/[Races] from stock Friends map", L"New map", MB_ICONERROR);
-        delete pt;
-        delete rc;
+    auto stock=stockFriends();
+    if (!stock) {
+        MessageBoxW(parent,L"Cannot load the stock Friends template. Check level.inf and inftool.exe.",L"New map",MB_ICONERROR);
         return nullptr;
     }
+    auto* templateEmpires=stock->root->sub("Empires");
     auto d = std::make_unique<Doc>();
     Sec* root = d->root;
     root->setVal("MultiPlayerName", name);
@@ -1711,10 +1770,8 @@ static std::unique_ptr<Doc> makeNewMap(HWND parent, const std::string& name, con
     root->setVal("TransferHeroesNr", "0");
     root->setVal("PlayerSolarSystem", "");
     root->setVals("PlayerStartPos", {"0", "0", "0"});
-    pt->parent = root;
-    rc->parent = root;
-    root->secs.push_back(pt);
-    root->secs.push_back(rc);
+    appendClone(root,stock->root->sub("Planet types"));
+    appendClone(root,stock->root->sub("Races"));
     root->addSub("Inventions");
     Sec* ss = root->addSub("Solar systems");
     ss->setVal("Version", "2");
@@ -1737,11 +1794,11 @@ static std::unique_ptr<Doc> makeNewMap(HWND parent, const std::string& name, con
     bg->setVal("Race", "NONE");
     bg->setVals("Pos", {"0", "0", "0"});
     bg->setVals("Rot", {"0", "0", "0", "0"});
-    bg->setVals("Scale", {"100", "100", "100"});
+    setScale(bg,defaultScale(bg->val("Base")));
     Sec* sun = ents->addSub(sysName);
     sun->setVal("Base", "Sun");
     sun->setVal("Owner", "NONE");
-    sun->setVals("Scale", {"0.45", "0.45", "0.45"});
+    setScale(sun,defaultScale("Sun"));
     sun->setVals("Pos", {"0", "0", "0"});
     sun->setVals("Rot", {"0", "0", "0", "0"});
     Sec* snm = sun->addSub("Name");
@@ -1754,7 +1811,9 @@ static std::unique_ptr<Doc> makeNewMap(HWND parent, const std::string& name, con
     int radius=35000+starter()%15001;
     for (int i = 0; i < players; i++) {
         double ang = phase+2 * 3.14159265358979 * i / players;
-        Sec* hp = ents->addSub("home" + std::to_string(i + 1));
+        std::string id="home" + std::to_string(i + 1);
+        if (ents->sub(id)) id+="_planet";
+        Sec* hp = ents->addSub(id);
         hp->setVal("Base", "Planet");
         hp->setVal("Type", "Plains");
         hp->setVal("PlanetModelInfoName", "T1");
@@ -1762,6 +1821,7 @@ static std::unique_ptr<Doc> makeNewMap(HWND parent, const std::string& name, con
         hp->setVal("Race", "Human");
         hp->setVals("Pos", {fmtN(cos(ang) * radius), fmtN(sin(ang) * radius), "0"});
         hp->setVal("Diameter", "2000");
+        sizeWorld(hp);
         hp->setVal("Population", "3000");
         hp->setVal("OrbitsAround", sysName);
         hp->setVals("Rot", {"0", "0", "0", "0"});
@@ -1770,68 +1830,19 @@ static std::unique_ptr<Doc> makeNewMap(HWND parent, const std::string& name, con
         har->setVal("RotateSpeed", "1.5");
         har->setVals("RotateAxis", {"0", "0", "1"});
     }
-    Sec* hs = ss->addSub("HyperSpace");
-    hs->setVal("Base", "SolarSystem");
-    hs->setVal("Real", "0");
-    Sec* hnm = hs->addSub("Name");
-    for (const char* l : langs) hnm->setVal(l, "HyperSpace");
-    Sec* hents = hs->addSub("Entities");
-    Sec* hbg = hents->addSub("background");
-    hbg->setVal("Base", "HyperSpaceBack");
-    hbg->setVal("Owner", "NONE");
-    hbg->setVals("Pos", {"0", "0", "0"});
-    hbg->setVals("Rot", {"0", "0", "0", "0"});
-    hbg->setVals("Scale", {"100", "100", "100"});
+    appendClone(ss,stock->root->sub("Solar systems")->sub("HyperSpace"));
     Sec* em = root->addSub("Empires");
-    Sec* none = em->addSub("NONE");
-    none->setVal("Race", "NONE");
-    none->setVal("Base", "Empire");
-    none->setVal("Logo", "gfx\\interface\\Ikonok\\Independent\\semleges_ikon.tga");
-    none->setVal("LogoMdl", "gfx/interface/Ikonok/Independent/semleges.bmod");
-    none->setVal("MaxFuel", "2");
-    none->setVals("Color", {"128", "128", "128"});
-    none->setVal("Flare", "");
-    none->setVal("IsRealEmpire", "0");
-    none->setVal("IsRealEmpireOrIndependent", "0");
-    none->setVal("Money", "0");
-    none->addSub("Invention states");
+    appendClone(em,templateEmpires->sub("NONE"));
     for (int i = 0; i < players; i++) {
-        Sec* emp = makeEmpire(emps[i], atoi(emps[i].c_str()+6)-1);
+        Sec* emp = makeEmpire(emps[i],i);
         emp->parent = em;
         em->secs.push_back(emp);
     }
-    Sec* al = em->addSub("Alien");
-    al->setVal("Race", "DARZOK");
-    al->setVal("Base", "Empire");
-    al->setVal("Logo", "gfx\\interface\\Ikonok\\Alien\\alien_ikon.tga");
-    al->setVal("LogoMdl", "gfx/interface/Ikonok/Alien/Alien.bmod");
-    al->setVal("MaxFuel", "2");
-    al->setVals("Color", {"255", "0", "255"});
-    al->setVal("Flare", "");
-    al->setVal("IsRealEmpire", "0");
-    al->setVal("IsRealEmpireOrIndependent", "0");
-    al->setVal("Money", "0");
-    Sec* ainv = al->addSub("Invention states");
-    ainv->setVal("sh_bas21", "5");
-    ainv->setVal("wmi_bas07", "5");
-    Sec* ra = em->addSub("rndattackers");
-    ra->setVal("Base", "Empire");
-    ra->setVal("Race", "NONE");
-    ra->setVal("IsRandomEmpire", "1");
-    ra->setVal("MaxFuel", "2");
-    ra->setVals("Color", {"255", "0", "0"});
-    ra->setVal("Flare", "");
-    ra->setVal("IsRealEmpire", "0");
-    ra->setVal("IsRealEmpireOrIndependent", "0");
-    ra->setVal("Money", "0");
-    Sec* ais = ra->addSub("AISettings");
-    ais->setVal("WaitTimeBeforeFirstAttack", "300");
-    ra->addSub("Invention states");
-    Sec* ind = em->addSub("INDEPENDENT");
-    ind->setVal("Base", "Empire");
-    ind->setVal("Race", "NONE");
-    ind->setVal("IsRealEmpire", "0");
-    ind->setVal("IsRealEmpireOrIndependent", "0");
+    // Only NONE has both ownership flags clear. Copy the actual special factions,
+    // including the nested difficulty settings, not four variants of NONE.
+    appendClone(em,templateEmpires->sub("Alien"));
+    appendClone(em,templateEmpires->sub("rndattackers"));
+    Sec* ind=appendClone(em,templateEmpires->sub("INDEPENDENT"));
     auto neut=emps;
     neut.push_back("RndAttackers");
     ind->setVals("Neutral", neut);
@@ -1917,6 +1928,7 @@ bool App::load(const std::string& p) {
     selKey = nullptr;
     filePath = compiled ? "" : p;
     sourceDir = p.substr(0,p.find_last_of("/\\")+1);
+    if (sourceDir.empty()) sourceDir=".\\";
     undo.clear();
     redo.clear();
     rebuildTree();
@@ -1949,24 +1961,28 @@ static bool showIssues(HWND h, const std::vector<Issue>& issues, const char* tit
     return r == IDOK;
 }
 
-bool App::save(const std::string& p) {
-    if (!doc) return false;
-    flushRows(true);
-    std::string text = doc->root->dirty ? serialize(doc) : doc->raw;
-    std::vector<Issue> issues = validate(doc);
-    if (!showIssues(hMain, issues, "Save validation")) return false;
-    if (!writeFile(p, text)) {
-        MessageBoxA(hMain, "cannot write file", "Save failed", MB_ICONERROR);
-        return false;
+// Check actual logo files when running with an installation. Text fixtures and
+// offline projects can still be structurally validated without the GFX folder.
+static bool missingLogo(const std::string& path) {
+    if (path.empty()) return true;
+    if (path.find(':')!=std::string::npos || path.find("..")!=std::string::npos || path[0]=='/' || path[0]=='\\') return true;
+    std::wstring game=kGameDir;
+    if (game.empty() || GetFileAttributesW((game+L"\\GFX").c_str())==INVALID_FILE_ATTRIBUTES) return false;
+    return !fileExists(App::w2u(game)+"\\"+path);
+}
+
+// The game's unquoted identifiers end at CR, not LF. Normalize at the file
+// boundary only; keep the input (including mixed endings) intact for undo.
+static std::string levelText(Doc* doc) {
+    auto raw=serialize(doc);
+    std::string out;
+    out.reserve(raw.size());
+    for (char c:raw) {
+        if (c=='\n' && (out.empty() || out.back()!='\r')) out+='\r';
+        out+=c;
     }
-    doc->root->dirty = false;
-    doc->raw = text;
-    filePath = p;
-    sourceDir = p.substr(0,p.find_last_of("/\\")+1);
-    dirty = false;
-    updateTitle();
-    updateStatus();
-    return true;
+    if (out.empty() || out.back()!='\n') out+="\r\n";
+    return out;
 }
 
 static bool fileDlg(HWND h, bool saveMode, std::string& path) {
@@ -2000,19 +2016,78 @@ static bool validLeaf(const std::string& s) {
 #include "systems.inc"
 #include "galaxy.inc"
 #include "portable.inc"
+#include "repair.inc"
+
+static std::vector<Issue> editorIssues(Doc* doc) {
+    auto out=validate(doc);
+    if (auto* em=doc->root->sub("Empires")) for (auto* e:em->secs) for (auto key:{"Logo","LogoMdl"}) {
+        auto path=e->val(key);
+        if (!path.empty() && missingLogo(path)) out.push_back({true,"Empire '"+e->name+"' cannot find "+key+": "+path,e,key});
+    }
+    auto script=scriptName(doc->root);
+    if (!validLeaf(script) || script.size()<=4 || lower(script.substr(script.size()-4))!=".scp" ||
+        doc->root->vals("Script").size()>1 ||
+        std::count_if(doc->root->keys.begin(),doc->root->keys.end(),[](auto& k){return lower(k.name)=="script";})>1)
+        out.push_back({true,"Script must be one .scp filename without a directory.",doc->root,"Script"});
+    return out;
+}
+
+bool App::save(const std::string& p) {
+    if (!doc) return false;
+    flushRows(true);
+    if (!showIssues(hMain,editorIssues(doc),"Save validation")) return false;
+    auto fail=[&](const std::string& message) {
+        MessageBoxA(hMain,message.c_str(),"Save failed",MB_ICONERROR);
+        return false;
+    };
+    auto leaf=p.substr(p.find_last_of("/\\")+1);
+    if (!validLeaf(leaf) || (leaf.size()>=4 && lower(leaf.substr(leaf.size()-4))==".scp"))
+        return fail("Choose a level filename such as level.inf, not a script.");
+    auto dir=p.substr(0,p.size()-leaf.size());
+    if (dir.empty()) dir=".\\";
+    auto script=scriptName(doc->root), dst=dir+script;
+    bool needsKey=doc->root->val("Script").empty();
+    std::string text;
+    if (needsKey) {
+        Doc output;
+        auto copy=std::unique_ptr<Sec>(doc->root->clone());
+        delete output.root; output.root=copy.release();
+        output.root->setVal("Script",script);
+        text=levelText(&output);
+    } else text=levelText(doc);
+
+    MapScript scp;
+    std::string why;
+    if (!scp.prepare(doc->root,dst,scriptSource(this,script),why)) return fail(why);
+    if (!scp.publish()) return fail("Cannot write the map script: "+dst);
+    if (!writeFile(p,text)) {
+        if (!scp.rollback()) return fail("Cannot write the level. Check the script: "+dst);
+        return fail("Cannot write "+p);
+    }
+    if (needsKey) {
+        doc->root->setVal("Script",script);
+        rebuildTree(); rebuildInspector();
+    }
+    doc->root->dirty=false;
+    doc->raw=std::move(text);
+    filePath=p;
+    sourceDir=dir;
+    dirty=false;
+    updateTitle();
+    updateStatus();
+    return true;
+}
 
 void App::deploy(bool sharedText, const std::string& exportParent) {
     if (!doc) return;
     flushRows(true);
-    std::vector<Issue> issues = validate(doc);
+    std::vector<Issue> issues = editorIssues(doc);
     if (!showIssues(hMain, issues, "Deploy validation")) return;
     auto fail = [&](const std::string& msg) { MessageBoxA(hMain, msg.c_str(), "Deploy failed", MB_ICONERROR); };
     std::string gd = w2u(kGameDir);
     std::string name = doc->root->val("MultiPlayerName");
-    std::string script = doc->root->val("Script");
+    std::string script = scriptName(doc->root);
     if (!validLeaf(name)) return fail("Choose a map name valid for a Windows folder.");
-    if (!validLeaf(script) || script.size() <= 4 || lower(script.substr(script.size() - 4)) != ".scp")
-        return fail("Script must be a .scp file name without a directory.");
     bool exporting=!exportParent.empty();
     std::string folder = (exporting?exportParent:gd + "\\Game_Inf\\Levels") + "\\Level Multiplayer " + name;
     if (exporting && GetFileAttributesW(u2w(folder).c_str())!=INVALID_FILE_ATTRIBUTES)
@@ -2022,23 +2097,32 @@ void App::deploy(bool sharedText, const std::string& exportParent) {
     Doc output;
     auto replacement=std::unique_ptr<Sec>(doc->root->clone());
     delete output.root; output.root=replacement.release();
+    if (output.root->val("Script").empty()) output.root->setVal("Script",script);
     if (!prepareMapText(this,&output,sharedText,why)) return fail(why);
-    text=serialize(&output);
+    text=levelText(&output);
     std::string level = folder + "\\level.inf";
     std::string actions = (fileExists(level) ? "Replace " : "Create ") + level + "\r\n";
     if (!sharedText) actions+="Portable text: only this map folder will be written.\r\n";
     std::string friendsDir = gd + "\\Game_Inf\\Levels\\Level Multiplayer Friends";
-    std::string srcScp = friendsDir + "\\friends.scp";
-    if (!sourceDir.empty() && fileExists(sourceDir+script)) srcScp=sourceDir+script;
-    else if (fileExists(gd+"\\Game_Inf\\Levels\\Level Multiplayer "+name+"\\"+script))
+    std::string srcScp=scriptSource(this,script);
+    if (srcScp.empty() && fileExists(gd+"\\Game_Inf\\Levels\\Level Multiplayer "+name+"\\"+script))
         srcScp=gd+"\\Game_Inf\\Levels\\Level Multiplayer "+name+"\\"+script;
     std::string dstScp = folder + "\\" + script;
     std::vector<std::pair<std::string, std::string>> copies;
-    if (!fileExists(dstScp)) {
-        if (!fileExists(srcScp)) return fail("Missing script template: " + srcScp);
-        if (srcScp==friendsDir+"\\friends.scp" && lower(script)!="friends.scp") actions+="Script missing: using the Friends template.\r\n";
-        actions += "Copy " + srcScp + " -> " + script + "\r\n";
-        copies.emplace_back(srcScp, dstScp);
+    MapScript scp;
+    if (!scp.prepare(doc->root,dstScp,srcScp,why)) return fail(why);
+    if (scp.starter) {
+        if (!checkStarterIncludes(why)) return fail(why);
+        actions+=std::string(!scp.exists?"Create ":scp.replacing()?"Update ":"Keep ")+script+
+            (adaptHomeToRace(doc->root)?": shared scripts and race-specific home worlds.\r\n":": shared scripts only.\r\n");
+    } else {
+        actions+=scp.exists?"Keep existing script: "+dstScp+"\r\n":"Copy "+srcScp+" -> "+script+"\r\n";
+    }
+    if (!scp.starter && lower(name)!="friends") {
+        auto friends=readFile(friendsDir+"\\friends.scp");
+        if (!friends.empty() && scp.before==friends)
+            actions+="This is a copy of Friends. Its startup script assigns owners and population to Friends planet IDs. "
+                     "To use the map's own starts, choose a new, unused .scp filename in General settings.\r\n";
     }
     std::string grdTpl;
     {
@@ -2111,8 +2195,7 @@ void App::deploy(bool sharedText, const std::string& exportParent) {
         fail(msg);
     };
     for (const auto& copy : copies) {
-        if (!CopyFileW(u2w(copy.first).c_str(), u2w(copy.second).c_str(), TRUE))
-            return rollback("Cannot copy " + copy.first + " to " + copy.second);
+        if (!CopyFileW(u2w(copy.first).c_str(),u2w(copy.second).c_str(),TRUE)) return rollback("Cannot create " + copy.second);
         ++copied;
     }
     for (const Table& t : tables) {
@@ -2120,7 +2203,12 @@ void App::deploy(bool sharedText, const std::string& exportParent) {
             return rollback("Cannot safely update " + t.path);
         ++changed;
     }
-    if (!writeFile(level, text)) return rollback("Cannot write " + level);
+    if (!scp.publish()) return rollback("Cannot write " + dstScp);
+    if (!writeFile(level, text)) {
+        std::string msg="Cannot write "+level;
+        if (!scp.rollback()) msg+="\r\nCheck "+dstScp;
+        return rollback(msg);
+    }
     MessageBoxA(hMain, ((exporting?"Exported to ":"Deployed to ") + folder).c_str(), "Map editor", MB_OK | MB_ICONINFORMATION);
 }
 
@@ -2571,6 +2659,7 @@ static LRESULT CALLBACK insProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 static bool isProtected(Sec* s) {
     if (!s || !s->parent) return true;
+    if (lower(s->parent->name)=="empires" && specialEmpire(s->name)) return true;
     std::string n = s->name;
     if (n == "Planet types" || n == "Races" || n == "Inventions" || n == "Solar systems" ||
         n == "Empires" || n == "Heroes" || n == "HyperSpace" || n == "NONE" || n == "Alien" ||
@@ -2771,6 +2860,7 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             for (int i=0;i<(int)ARRAYSIZE(mapTools);i++) AppendMenuW(map,MF_STRING,IDM_SETTINGS+i,mapTools[i]);
             AppendMenuW(map,MF_SEPARATOR,0,nullptr);
             AppendMenuW(map,MF_STRING,IDM_VALIDATE,L"&Validate\tF8");
+            AppendMenuW(map,MF_STRING,IDM_REPAIR,L"&Repair map defaults...");
             AppendMenuW(map,MF_STRING,IDM_ADD_ROUTE,L"Add &route...");
             AppendMenuW(m,MF_POPUP,(UINT_PTR)map,L"&Map");
             HMENU hp = CreatePopupMenu();
@@ -3026,10 +3116,11 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         case IDM_ADD_ROUTE: case ID_TOOL_ROUTE: a->addJumpRoute(); break;
         case IDM_ADD_EMPIRE: case ID_TOOL_EMPIRE: a->addEmpire(); break;
+        case IDM_REPAIR: if (a->doc) repairMap(a); break;
         case IDM_VALIDATE: {
             if (a->doc) {
                 a->flushRows(true);
-                std::vector<Issue> issues = validate(a->doc);
+                std::vector<Issue> issues = editorIssues(a->doc);
                 if (issues.empty()) MessageBoxA(h, "No problems found.", "Validate", MB_OK | MB_ICONINFORMATION);
                 else ValidationForm(a,std::move(issues)).run();
             }
@@ -3053,17 +3144,13 @@ static LRESULT CALLBACK mainProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     }
-    case WM_APP + 1:
-        if (a && !a->updating) {
-            a->flushRows(true);
-        }
-        return 0;
     case WM_APP + 2:
         if (a && !a->updating && IsWindow((HWND)l) && a->liveDirty) {
             a->flushRows(false);
             a->liveDirty = true;
         }
         return 0;
+    case WM_APP + 1:
     case WM_APP + 3:
         if (a && !a->updating) {
             a->flushRows(true);
@@ -3164,7 +3251,7 @@ int runApp(App* app) {
 }
 
 void runUiTest(App* a) {
-    const char* logPath = "maped_uitest.txt";
+    const char* logPath = "C:\\Users\\Nova\\AppData\\Local\\Temp\\opencode\\maped_uitest.txt";
     FILE* f = fopen(logPath, "w");
     if (!f) { PostQuitMessage(0); return; }
     auto rep = [&](const std::string& s) { fprintf(f, "%s\n", s.c_str()); fflush(f); };
@@ -3358,7 +3445,7 @@ void runUiTest(App* a) {
                 rep("ok: new map serializes + reparses");
                 delete rd;
             }
-            std::string savePath = "maped_new_saved.inf";
+            std::string savePath = "C:\\Users\\Nova\\AppData\\Local\\Temp\\opencode\\maped_new_saved.inf";
             if (!a->save(savePath)) { rep("FAIL: new map save returned false"); fails++; }
             else rep("ok: new map saved (" + std::to_string(readFile(savePath).size()) + " bytes)");
             rep(fails ? "RESULT: FAIL" : "RESULT: PASS");
@@ -3829,12 +3916,11 @@ void runUiTest(App* a) {
                 if (errs) fails++;
                 delete rd;
             }
-            std::string gd = a->w2u(kGameDir);
-            Sec* tpl = copyFriendsSection(gd, "Planet types");
+            auto stock=stockFriends();
+            Sec* tpl = stock?stock->root->sub("Planet types"):nullptr;
             if (!tpl || tpl->secs.empty()) { rep("FAIL: template [Planet types] extraction"); fails++; }
             else rep("ok: template [Planet types] extracted (" + std::to_string(tpl->secs.size()) + " types)");
-            delete tpl;
-            std::string savePath = "maped_saved.inf";
+            std::string savePath = "C:\\Users\\Nova\\AppData\\Local\\Temp\\opencode\\maped_saved.inf";
             if (!a->save(savePath)) { rep("FAIL: save returned false"); fails++; }
             else {
                 std::string saved = readFile(savePath);
@@ -3865,17 +3951,27 @@ void runUiTest(App* a) {
                 for (HTREEITEM r0 = TreeView_GetRoot(a->hTree); r0; r0 = TreeView_GetNextSibling(a->hTree, r0))
                     walk2(walk2, r0, items);
                 bool hasSuns = false, hasEmpires = false, hasMap = false;
-                int envIdx = -1, microIdx = -1;
                 for (size_t i = 0; i < items.size(); i++) {
                     if (items[i] == "Suns") hasSuns = true;
                     if (items[i] == "Empires") hasEmpires = true;
                     if (items[i].rfind("Map:", 0) == 0) hasMap = true;
-                    if (items[i] == "Environment") envIdx = (int)i;
-                    if (items[i].rfind("    micro_", 0) == 0 && microIdx < 0) microIdx = (int)i;
                 }
                 if (hasSuns && !hasEmpires && !hasMap) rep("ok: sys-only view shows current system groups only");
                 else { rep("FAIL: sys-only view wrong (suns=" + std::to_string(hasSuns) + " emp=" + std::to_string(hasEmpires) + " map=" + std::to_string(hasMap) + ")"); fails++; }
-                if (envIdx >= 0 && microIdx > envIdx) rep("ok: micro asteroids listed under Environment");
+                int expected=0,listed=0;
+                for (auto* e:a->entitiesOf(a->curSys)) if (lower(e->val("Base")).rfind("microasteroids",0)==0) ++expected;
+                bool environment=false;
+                for (auto it=TreeView_GetRoot(a->hTree);it;it=TreeView_GetNextSibling(a->hTree,it)) {
+                    auto ref=a->t2o.at(it);
+                    if (ref.kind==2) {
+                        wchar_t buf[64]={}; TVITEMW tv{};
+                        tv.hItem=it; tv.mask=TVIF_TEXT; tv.pszText=buf; tv.cchTextMax=ARRAYSIZE(buf);
+                        TreeView_GetItem(a->hTree,&tv);
+                        environment=wcscmp(buf,L"Environment")==0;
+                    } else if (environment && ref.kind==0 && lower(((Sec*)ref.p)->val("Base")).rfind("microasteroids",0)==0) ++listed;
+                }
+                if (!expected) rep("No micro asteroids in current system");
+                else if (listed==expected) rep("ok: micro asteroids listed under Environment: "+std::to_string(listed));
                 else { rep("FAIL: micro asteroids not in Environment section"); fails++; }
                 SendMessageW(a->chkSysOnly, BM_SETCHECK, BST_UNCHECKED, 0);
                 SendMessageW(a->hMain, WM_COMMAND, MAKEWPARAM(IDC_SYSVIEWCHK, BN_CLICKED), (LPARAM)a->chkSysOnly);
