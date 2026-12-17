@@ -8,15 +8,16 @@ ScpEditor opens Haegemonia mission scripts in Tree and Blocks views. Back up the
 
 > **Conditions:** sibling tests are **OR** alternatives. Nest a test to require **AND**. Earlier tools 1.2 builds displayed these labels backwards. Existing files keep their original nesting. [Example from Earth 1](#how-conditions-combine)
 
-Known issues
-🔴 The editor still permits inserting conditions directly under ordinary commands, despite the engine ignoring them there.
-🔴 Newly inserted conditions default to true. Adding one as an OR sibling can unintentionally bypass every existing requirement.
-🔴 Validation does not warn about either of those situations.
-🟠 Disabling the last active condition can make a previously guarded group unconditional without warning.
-🟠 The inspector still describes Lifetime as 0 = loop, which oversimplifies execution behavior.
-🟠 The default Select template uses $System, which may not exist in the current mission.
-🟠 The old SCRIPTING_REFERENCE.md still contains the reversed condition rules and incorrect Jump description.
-🟠 Blocks Focus mode can visually lose an inherited disabled state when focusing inside a muted ancesto
+## Known issues
+
+- The editor still permits inserting conditions directly under ordinary commands, despite the engine ignoring them there.
+- Newly inserted conditions default to true. Adding one as an OR sibling can unintentionally bypass every existing requirement.
+- Validation does not warn about either of those situations.
+- Disabling the last active condition can make a previously guarded group unconditional without warning.
+- The inspector still describes Lifetime as 0 = loop, which oversimplifies execution behavior.
+- The default Select template uses $System, which may not exist in the current mission.
+- The old SCRIPTING_REFERENCE.md still contains the reversed condition rules and incorrect Jump description.
+- Blocks Focus mode can visually lose an inherited disabled state when focusing inside a muted ancesto
 
 ## Build
 
