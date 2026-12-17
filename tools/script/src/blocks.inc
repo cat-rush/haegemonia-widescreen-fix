@@ -219,11 +219,7 @@ static Ink cardInk(const Card& c) {
     if (c.muted) return {RGB(105,114,128),RGB(239,241,244),L"REM"};
     if (eventTag(t)) return {RGB(117,58,165),RGB(245,236,255),L"EVENT"};
     if (scriptLink(t)) return {RGB(8,117,90),RGB(227,248,239),L"LINK"};
-    if (t=="Condition") {
-        auto i=n->index();
-        bool sibling=i && n->parent->children[i-1]->tag=="Condition";
-        return {RGB(160,82,9),RGB(255,244,219),sibling?L"AND":n->parent->tag=="Condition"?L"OR":L"IF"};
-    }
+    if (t=="Condition") return {RGB(160,82,9),RGB(255,244,219),conditionBadge(n)};
     if (t=="Command") return {RGB(33,89,168),RGB(235,244,255),c.assignment?L"SET":L"DO"};
     if (t=="Select" || t=="Switch") return {RGB(0,112,130),RGB(221,245,249),t=="Select"?L"EACH":L"CASE"};
     return {RGB(55,73,105),RGB(227,234,245),t=="Commands"?L"GROUP":t=="Script"?L"ROOT":L"STEP"};
