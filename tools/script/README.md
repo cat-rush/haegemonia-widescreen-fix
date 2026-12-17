@@ -2,75 +2,99 @@
 
 > The text in this README was written by AI.
 
-[All tools](../README.md) · [Source](src/) · [Scripting reference](#scripting-reference) · [Command catalog](#command-catalog)
+[First edit](#editing-a-mission) · [Conditions](#editing-conditions-safely) · [Shortcuts](#shortcuts) · [Scripting reference](#scripting-reference) · [Command catalog](#command-catalog) · [Build](#build) · [All tools](../README.md)
 
-ScpEditor opens Haegemonia mission scripts in Tree and Blocks views. Back up the level folder before editing. Save as packed `.scp` for the game and export `.xml` for comparison.
-
-> **Conditions:** sibling tests are **OR** alternatives. Nest a test to require **AND**. Earlier tools 1.2 builds displayed these labels backwards. Existing files keep their original nesting. [Example from Earth 1](#how-conditions-combine)
-
-## Editing conditions safely
-
-- **Guard one action:** select the action or one of its parameters and insert or paste a condition. ScpEditor puts the test and that action together in a new `Commands` group. Undo restores the original layout in one step.
-- **Guard a whole group:** select the group before adding a test. Fill in **(enter condition)** before saving. Use **F7** to locate incomplete, ignored or always-passing tests.
-- **Disable a group:** select the group and press **Ctrl+R**. If you mute its last test instead, the editor asks for confirmation because this can let the actions run unconditionally. Blocks keeps inherited `REM` shading even when Focus hides the disabled parent.
-
-## Build
-
-Build with `.\tools\script\build.bat` from the workspace root using w64devkit. Launch `tools\bin\scpeditor.exe`. [tests/](tests/) contains operation and UI checks.
-
-With the game folder on the first line of `tools\script\deploy.local.txt`, each successful build also installs and verifies `scpeditor.exe` in that folder. Close the editor before rebuilding. Use `.\tools\script\build.bat local` to skip installation for one build, or remove the local configuration file to disable it.
-
-## Blocks view
-
-Choose **Blocks** on the toolbar or press **F6**. For a large mission, start with **Outline**, select a group or event and click **Focus**. This isolates that branch. **Show all** returns to the script; **Expand** opens the current scope. Search and timer results reveal their target even if its group is folded.
-
-- Click an argument on a command to edit its value in the inspector. Short `Set` commands display both editable values on a single line. Click **+ more** to see the rest of a long argument list.
-- Click a card to select the entire branch. Double-click a condition to edit its expression, or a linked script to open it. The indentation shows which conditions are children of others.
-- Drag a command from the palette or move an existing card. Drop on a group's center to append inside it or near a card's edge to insert before or after that branch. Right-click for the full Insert menu.
-- The two views share selection, edits and undo history. Switching views, focusing a group, zooming or folding cards does not edit the script. Save always writes the whole document.
-
-| Shortcut | Action |
-| --- | --- |
-| F6 or Ctrl+1 / Ctrl+2 | Switch views or choose Tree / Blocks directly |
-| F8 | Hide or restore the command palette for more room |
-| Ctrl+Enter / Esc | Focus the selected group or enclosing section / leave focus while in Blocks |
-| Ctrl+wheel or Ctrl+plus/minus | Zoom Blocks from 70% to 160%; Ctrl+0 resets |
-| Up / Down, Left / Right | Select cards, fold or step into a branch |
-| Space / Enter | Toggle a fold / edit the selected field |
-
-Like the map editor, ScpEditor uses the Windows message font and opens at 1440 × 900 pixels, capped to the available desktop. Block zoom is independent of the window size. Drag the panel dividers to adjust the available space. The inspector scrolls when the fields exceed its height.
+ScpEditor lets you change what happens in a Haegemonia mission and when it happens. Open `scpeditor.exe` and click **Blocks** to see the mission as a series of cards.
 
 ## Editing a mission
 
-1. Open a packed `.scp` or decoded `.xml` with **Ctrl+O**. Drag the dividers to resize the palette, tree and inspector.
-2. Use **Ctrl+K** to filter the palette by name, description or parameter. Double-click a row or press Enter to insert it. **Insert** in the tree opens a searchable command picker. Check the starter fields against a working example. Entries marked `()` insert a function name and empty parentheses into the selected condition or parameter. Supply the arguments yourself.
-3. The inspector shows raw script expressions. For a string literal, type `"MainTimer"` including the quotes. For a variable or function, type `$SelectEntityID` or `GetActSolarSystem()` without quotes. Editing a comment does not rewrite the value, type or missing attributes.
-4. Use **F7** to validate. Select a result to visit its node. Errors block saving; warnings cover unfamiliar names and types, unusual stock structures and unresolved links. **Changes** lists edits since opening or saving. Save also presents a review with the destination, warnings and changed fields.
-5. **Ctrl+S** saves packed SCP. When starting from XML, choose a `.scp` destination. **Ctrl+Shift+S** saves to a new packed path. **File → Export XML copy** writes text without switching the current document or clearing its unsaved edits.
+**Which file do I open?** Look for your mission under `Game_Inf\Levels`. If there are several `.scp` files, the **Script** entry in `level.inf` names the starting one. For a custom map, you can also find it in Map Editor under **General settings → Script**. Keep a copy of the original mission folder outside the game before editing.
 
-The tree uses blue for commands, orange for conditions, purple for events, green for script links and gray for Rem branches. Right-click a node for Insert. Drop a branch near a row's edge to reorder it, or in the middle of a compatible group to move it inside. Escape cancels dragging.
+### Try it: make a message appear later
+
+1. Press **Ctrl+O** and open `Earth1_anim1.scp` from your copy of `Game_Inf\Levels\Episode1 earth1`.
+2. Click **Blocks**, then **Find**. Search for `message02`, select the group and click **Go to**.
+3. Double-click the orange **IF** card. In **Condition expression** on the right, change `GetTimer("anim1")=18` to `GetTimer("anim1")=20`.
+4. Click **Changes**. You should see one edit. Close the list, then press **Ctrl+Z** to undo it or **Ctrl+S** to save your copy.
+
+That group now waits for timer `anim1` to reach 20 instead of 18. The asteroid moves later too, because the same condition controls both the message and the movement. [Timer counts](#timers) are game updates, not seconds.
+
+## Editing conditions safely
+
+A condition means **“only do this if…”**
+
+> **IF** the player owns Mars, **THEN** give them 5,000 credits.
+
+Right-click the **action** you want to control, or a **group** for several actions. Choose **Insert → Condition (sibling / OR)**. Double-click **(enter condition)** and type the test on the right, like `GetTimer("anim1")=20` in the timer example. ScpEditor arranges the blocks for you.
+
+To add another test, right-click the first one:
+
+- **OR** means either is enough: the player owns Mars **or** Earth.
+- **AND** means both are required: the player owns Mars **and** Earth. Choose **Nested condition (AND)**.
+
+**To turn off the reward, select the group and press Ctrl+R.** It turns gray. Disabling just the condition removes the Mars check, so the player could get paid anyway.
+
+## Blocks view
+
+**Too many cards?** Click **Outline** to see the main sections. Select one and click **Focus** to work on just that section. **Expand** opens the groups in view. **Show all** brings the rest of the mission back. Saving always saves the whole open script.
+
+- **Change a value:** click the value on a card and type in the right panel. On a `Set` card, the left side is the variable and the right side is what goes into it. Click **+ more** for hidden fields.
+- **Add an action:** select a group, press **Ctrl+K**, search the command list on the left and double-click a result. Check the starter values. For a complex action like `CreateEntity`, it's often easier to duplicate a working one with **Ctrl+D**.
+- **Move an action:** drag its title. Drop it in the middle of a group to put it inside, or near the top or bottom edge of a card to put it before or after. **Esc** cancels a drag.
+- **Follow a link:** double-click a green card to open the linked script. **Back** returns to the previous file. Search and **Timers** look only in the open file.
+- **See the full structure:** press **F6** for Tree view. Blue means action, orange means condition, purple means event, green means link and gray means disabled. Both views share your edits and undo history.
+
+### What do I type in a field?
+
+| To enter… | Type | Why |
+| --- | --- | --- |
+| A number | `5000` | Numbers don't need quotes. |
+| The name of a timer | `"MainTimer"` | Quotes mean “use this exact text.” |
+| The ID of the selected object | `$SelectEntityID` | The game looks up the value. In quotes it would use the name itself. |
+| A random number | `Random(3,6)` | An entry marked `()` inserts a function. Fill in the values it needs between the parentheses. |
+
+## Checking and saving
+
+Press **F7** and select a result to go to the problem. **Errors** block saving. **Warnings** let you save. Some original missions already have warnings. F7 checks the script's structure and links, but it can't tell you whether a mission plays as intended.
+
+| If you see… | What to do |
+| --- | --- |
+| **Missing Condition text** | Fill in **(enter condition)** or undo the insertion. Typing `true` just to clear the error can let an action run too early. |
+| **The game ignores a condition** | Put the test and action together in a group. [Why this happens](#how-conditions-combine) |
+| **All conditions are disabled** | Turn the condition back on, or disable the group if you want to stop its actions. |
+| **Missing or unresolved** link | Check the filename and folder. A practice copy may lack shared scripts from `RandomEvents`. |
+| A gray card you didn't disable | Click **Show all** if you're in Focus. Check whether a group above the card is disabled. |
+
+Use **Ctrl+S** to save a game-ready `.scp`. Check the destination and changes in the review window before clicking **Save**. **Ctrl+Shift+S** saves under a different name. **File → Export XML copy** makes a readable text copy. You still need to save the `.scp` for the game.
+
+**Saved a copy but nothing changed in the game?** The game still loads the file named by `level.inf` or by the script that calls it. Saving under a new name doesn't update those links. Keep your original outside the game folder, then put the packed `.scp` where the mission expects it. Renaming an `.xml` file won't convert it.
+
+## Shortcuts
+
+For actions like duplicate, delete or disable, click a card title or tree row first. When you're typing in a field, **Delete** edits the text.
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+F / F3 | Search the current script, including labels, comments, arguments and expressions |
-| Shift+F3 | Find variable references; clear the filter to see all variables |
-| Ctrl+T | Find timer starts, stops and uses; select a row to edit it in the tree |
-| F4 / Alt+Left | Follow Include, CallScript or RunScript / return to the previous script |
-| Ctrl+C / Ctrl+V in the tree | Copy and paste a branch, including across documents |
-| Ctrl+Z / Ctrl+Y | Undo / redo, including selection and expanded branches |
-| Ctrl+Left / Ctrl+Right | Collapse / expand branch; add Shift for the whole tree |
-| Del / Ctrl+D / Ctrl+R | Delete / duplicate / toggle Rem in the tree |
-| Alt+Up / Alt+Down / F2 | Move the selected node / focus its inspector field |
-
-Link navigation handles relative paths, `Game_Inf/Levels/...` paths and `.scp.xml` counterparts in a decoded levels tree. [Validation](src/review.inc) follows `Include` links to detect cycles and checks `CallScript` and `RunScript` destinations. F7 can catch a missing file or malformed lifetime, but it doesn't evaluate expressions or check every command's arguments.
-
-## Format support
-
-- **Game files:** all 170 `.scp` files checked under `Game_Inf/Levels` use a four-byte little-endian uncompressed length followed by a zlib stream, including the Adler-32 checksum. The [codec](src/inflate.cpp) checks the length, compressed data and checksum.
-- **Text files:** ScpEditor also opens text `.scp` and `.xml`. Steam's level and include loaders check the first eight bytes for the `<script>` marker after case conversion. A declaration, BOM or leading whitespace can send XML down the packed-file path. Use **Save packed SCP** for the mission and its linked scripts. Renaming an XML export doesn't pack it.
-- **XML:** the [parser](src/model.cpp) requires one `Script` root and matching tags. It rejects invalid control characters. Untouched content retains comments, CDATA and mixed text. Limits: 32 MiB uncompressed, 128 levels and 200,000 elements.
-- Saves use a verified, same-directory temporary file and replace the destination only after a successful write. No `.bak` files are created. New, Open, linked navigation and Close offer Save / Discard / Cancel. A failed save leaves the current document open.
-- Undo keeps the last 100 snapshots. Browsing and expanding nodes does not modify the script.
+| Ctrl+N / Ctrl+O | New script / open file |
+| Ctrl+S / Ctrl+Shift+S | Save packed SCP / save packed as |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+| Ctrl+F or F3 | Find text in the open script |
+| Ctrl+K / Insert | Search the command list / open the action picker |
+| Ctrl+T / Shift+F3 | Find timers / find uses of a variable |
+| F4 / Alt+Left | Open a linked script / go back |
+| F7 | Check for errors and warnings |
+| Ctrl+C / Ctrl+V | Copy or paste an item and everything inside it, even between scripts |
+| Ctrl+D / Del | Duplicate / delete |
+| Ctrl+R | Disable or enable the selection (**Rem**) |
+| Alt+Up / Alt+Down | Move the selection up or down |
+| F2 | Edit the selected item |
+| F6 or Ctrl+1 / Ctrl+2 | Switch views or choose Tree / Blocks directly |
+| F8 | Hide or show the command list. You can also drag panel dividers to resize them. |
+| Ctrl+Enter / Esc | Focus a group / leave Focus in Blocks |
+| Ctrl+Left / Ctrl+Right | Collapse / expand a branch. Add Shift for the whole view. |
+| Up / Down, Left / Right in Blocks | Move between cards, fold or step into a card |
+| Space / Enter in Blocks | Fold or unfold / edit |
+| Ctrl+wheel or Ctrl+plus/minus | Zoom Blocks from 70% to 160%. Ctrl+0 resets the zoom. |
 
 ## Scripting reference
 
@@ -78,42 +102,41 @@ These notes cover the Windows Steam version of *Haegemonia: Legions of Iron* v1.
 
 ### How conditions combine
 
-Put the tests and the actions they guard in the **same `Commands` group**. The engine tries the group's direct `Condition` children in order. For each one:
+Read conditions at the **same indentation** as alternatives (**OR**). A condition **one step deeper** adds a requirement (**AND**). If there are several tests under `A`, at least one of them must pass too: `A AND (B OR C)`.
 
-1. If the expression is false, try the next sibling. Skip this condition's children.
-2. If it is true, apply the same test to its nested conditions. A true expression with no active children passes.
-3. Stop at the first passing alternative. If no alternative passes, skip the group's actions on this visit. A group with no active conditions passes unconditionally.
-
-For example, the closing group in `Episode1 earth1/Earth1_anim1.scp` has this shape (spacing simplified):
+For example, the closing group in `Episode1 earth1/Earth1_anim1.scp` can run in either of two ways:
 
 ```text
-Commands
-  Condition: GetTimer("anim1") > 36
-    Condition: Not IsMessageInPuffer("VC_1_1_8")
-  Condition: not ^ANIMPLAY
-  Command: MoveEntityInstant
-  …
+IF    GetTimer("anim1") > 36                   The timer has passed 36
+  AND Not IsMessageInPuffer("VC_1_1_8")       and the message has finished.
+OR    not ^ANIMPLAY                           Or the animation is off.
 ```
 
-The group can run **either** when the timer is past 36 **and** the message has left the buffer, **or** when `^ANIMPLAY` is false. The second route doesn't wait for the timer. For `A AND (B OR C)`, put `B` and `C` side by side under `A`.
+If the animation is off, the group can run **without waiting for the timer**. The game checks alternatives in order and stops at the first one that passes. It skips the tests under a false condition. If no alternative passes, it skips the group's actions on that visit. If there are no active conditions, the group needs no test to pass.
 
-Select a condition and choose **Condition (sibling / OR)** to add an alternative, or **Nested condition (AND)** to add a requirement. Tree and Blocks show the first active test as **IF**, the first test under another condition as **AND**, and later alternatives at either level as **OR**.
+Earlier Tools 1.2 builds displayed **AND** and **OR** backwards. The updated editor corrects the labels and preserves existing nesting.
 
-New expressions start blank. The palette's **Conditions** entry [creates a `Commands` group](src/editing.inc) with a blank `Condition` inside it. Don't add a `<Conditions>` wrapper in XML. Validation blocks blank expressions and warns about a literal `true` with no active nested requirements. Such an alternative bypasses its siblings at that level.
+**Editing XML:** put the `Condition` and the actions it controls in the same `Commands` group. **Insert → Condition block** [creates this structure](src/editing.inc). Don't add a `<Conditions>` wrapper. A literal `true` with no active tests beneath it makes that alternative pass regardless of the others. **F7** warns about this.
 
-The ordinary action handler skips tests directly under `Command`. ScpEditor prevents dropping a condition there. Existing files with this structure, including two `Message` actions in `episode2 m1.scp`, open without automatic changes. **F7** and the save review flag the ignored tests. To make one take effect, put the test and action side by side in their own `Commands` group.
+**Why does F7 say the game ignores my condition?** `Command` (singular) is one action. A test placed inside it has no effect. `Commands` (plural) is a group. To make the test work, put it beside the action in that group. Two `Message` actions in `episode2 m1.scp` already have ignored tests. ScpEditor warns about them and leaves them as written.
 
 ### Repetition and disabled branches
 
-The game revisits pending groups on script updates. A false group test skips its body; other groups can still run. Two separate `Commands` groups can both fire on the same update. If the first changes a variable, that can affect the second.
+**Lifetime counts how many times an action can run.** It doesn't count seconds.
 
-- On a normal action, `Lifetime="1"` removes the action after one execution. A larger positive value counts down. `Lifetime="0"` leaves it available on later visits. New commands start at `1`. Set this explicitly when copying an action.
-- A lifetime counts executions, not elapsed seconds. A repeating group cannot bring back a spent child. To keep assigning a variable while a condition holds, give the **`Set` action** lifetime `0`. To award money only once, give **`AddMoney`** lifetime `1`.
-- `Rem="1"` disables a branch. `Rem="0"` is active. **Ctrl+R** toggles the flag. Muting a **condition** removes that test from consideration. If it was the only test, the actions can now run unconditionally. Mute the **whole group** to disable its actions.
+| Lifetime on an ordinary action | Result |
+| --- | --- |
+| `1` | Run once. This is the default for new actions. Use it to pay a one-time reward. |
+| `3` | Run up to three times. Each execution uses one of the three. |
+| `0` | Keep the action available whenever the game checks the group again. Use it for a `Set` that should keep updating a variable. |
+
+Check the lifetime **on the action itself**. Repeating a group cannot bring back an action that has used up its runs. Two different groups can run on the same update. If the first changes a variable, the second can see the new value.
+
+**Rem** means disabled. `Rem="1"` turns off the item and everything under it. `Rem="0"` leaves the item enabled unless a group above it is disabled. **Ctrl+R** switches between the two states.
 
 ### Parameters and expressions
 
-`Command` contains an action name. Its `Parameters` list supplies **named fields**. In XML the field name is the text of the `Parameter` element; the expression goes in `Value`. For example, compare this shortened `Earth1_anim1.scp` action with the inspector:
+Parameters are an action's settings. For example, `StartTimer` needs a name (`TimerID`) and a limit (`MaxValue`). Here's how those two fields look in the XML for `Earth1_anim1.scp`:
 
 ```xml
 <Command Lifetime="1">StartTimer
@@ -136,15 +159,17 @@ Type `"anim1"` in the inspector, including the quotes. Only the XML needs `&quot
 
 ### Timers
 
-`StartTimer` takes `TimerID` and `MaxValue`. Starting it resets the elapsed value to zero. An active timer advances by one per eligible script update. It does not measure wall-clock time. A repeating `StartTimer` can keep resetting the timer before it reaches your threshold.
+Press **Ctrl+T** to see where the open script starts, stops and checks timers. An active timer counts script updates. It can pause while the mission waits for a [called script](#linked-scripts-and-events).
+
+**Timer stuck at zero?** `StartTimer` resets the count every time it runs. Check whether its **Lifetime** is `0`. If you want to start the timer once, use `1`.
 
 - For elapsed time, `Earth1_anim1.scp` starts `"anim1"` with `MaxValue=0` and tests `GetTimer("anim1")=18`. A new timer with a zero maximum counts up without a limit.
 - For a countdown, `RandomEvents/heroorganizer.scp` starts `"NEXTheroOCCURANCE"` with `MaxValue=random(1000,1300)` and tests `GetTimerRemaining("NEXTheroOCCURANCE")<2`. With a positive maximum, remaining time is the maximum minus elapsed time, floored at zero.
-- A missing timer lookup starts with a result of `-1`. That also satisfies `<2`. Start the timer before testing it. Use **Ctrl+T** to locate starts, stops and reads in the open script.
+- **Action runs too early?** A missing timer returns `-1`, which also passes a check like `<2`. Start the timer before checking it.
 
 ### Select and Switch
 
-`Select` visits candidates and checks its conditions for each one. In `Episode1 earth2/Earth_2.scp`, find **1st attack fighters**:
+**Select** checks objects one at a time. For example, open `Episode1 earth2/Earth_2.scp` and search for **1st attack fighters**. This block looks for a player squad that has flown farther from the Sun than Mars is:
 
 | Field | Value | Meaning |
 | --- | --- | --- |
@@ -153,13 +178,17 @@ Type `"anim1"` in the inspector, including the quotes. Only the XML needs `&quot
 | `EntityIDVariable` | `"SelectEntityID"` | Read the current ID as `$SelectEntityID`. |
 | `EntityNrVariable` | `"SelectItemNr"` | Read the numeric output as `%SelectItemNr`. |
 
-The condition compares `Distance($SelectEntityID,"Sun")` with `Distance("Mars","Sun")+1000`. A match sets `%ObjectiveFinished` to `1`. Ordinary per-action lifetime cleanup is suppressed inside the selection loop, so the first candidate doesn't consume the body. Set the lifetime on `Select` itself to control repeat visits.
+The squad must be **more than 1,000 units** beyond Mars's distance from the Sun. A match sets `%ObjectiveFinished` to `1`. The first squad doesn't use up the actions inside `Select`. To control how often the whole search runs, set **Lifetime** on `Select` itself.
 
 The installed scripts use `Squad`, `SpaceEntity`, `SolarSystem`, `Planet`, `JumpNode`, `Hero` and `Empire`. The native selector also checks for `Invention`. `Sun` could not be verified in this build. A new `Select` supplies the two output variables and `SelectType="Squad"`. Add a `SolarSystem` parameter only if you want to limit the selection to a specific system. Existing filters are preserved.
 
-`Switch` chooses the **first matching child group**. In `RandomEvents/RANDOMEVENTS.scp`, the outer test is `NOT %EventSelected=0`; child groups test individual values. Put a catch-all group last. **`Jump` orders an entity through a wormhole.** It doesn't select a `Switch` branch.
+**Switch** chooses the first group whose conditions pass. Put a fallback group with no conditions last. In `RandomEvents/RANDOMEVENTS.scp`, the groups check different values of `%EventSelected`.
+
+**Jump** sends an object through a wormhole. It doesn't jump to another part of the script.
 
 ### Linked scripts and events
+
+Select a link and press **F4** to open it. **Alt+Left** takes you back. ScpEditor understands relative paths, `Game_Inf/Levels/...` paths and `.scp.xml` copies in a decoded levels folder. [Validation](src/review.inc) checks the destination files and warns if they're missing. An `Include` chain that leads back to itself blocks saving.
 
 | Node | Behavior | Example |
 | --- | --- | --- |
@@ -168,11 +197,13 @@ The installed scripts use `Squad`, `SpaceEntity`, `SolarSystem`, `Planet`, `Jump
 | `RunScript` | Launches a separate script without waiting for completion. | `heroorganizer.scp` launches both player and AI hero event scripts. |
 | `Return` | Ends the current script. Use it for an explicit exit, including from a called script. | `Earth1_anim1.scp` contains a `Return`. |
 
-Put event handlers directly under `Script`. All 214 event nodes in the survey were there, and the editor rejects nested events. Examples include `OnDeath`, `OnAbortAnim`, `OnDestinationReached`, `OnProductionFinished`, `OnJumpEnd` and `OnJumpToSignaller`.
+**Events** tell the game what to do when something happens. For example, `OnDeath` responds to an object's destruction and `OnDestinationReached` responds to its arrival. ScpEditor puts events at the top level under `Script`, even if you have a group selected. All 214 events in the original survey were there.
 
 ## Command catalog
 
-Use the **action** column for `Command` nodes and the **expression** column for calls inside conditions or parameter values. The lists reflect usage in the installed files, including disabled branches. They don't establish that every use is reachable. Names are grouped without regard to capitalization.
+**Actions do things. Expressions give you a value or answer a question.** For example, `AddMoney` gives credits, while `GetMoney()` tells you how many credits an empire has. Insert an action as a card. Use an expression in a condition or a field, and fill in any arguments it needs.
+
+The lists include names from disabled parts of the installed scripts. Names are grouped without regard to capitalization.
 
 ### Named fields to check first
 
@@ -237,3 +268,16 @@ Checked against the [tools 1.2 source](src/), 170 installed SCP files and Steam 
 | Timer start, remaining time, increment | `0x8D52DE`, `0x8D58FB`, `0x8D5A9D` |
 
 The catalog cross-check matched 261 distinct names in native script constructors. It does not certify every signature. `Win2` and `ExplosionDamage` were in the old list but had no match in either check. The rules and examples above were checked offline, without playing through the missions.
+
+## Format support
+
+- **Packed `.scp`:** the first four bytes give the uncompressed length in little-endian order. The rest is a zlib stream. The [codec](src/inflate.cpp) checks the length, compressed data and Adler-32 checksum.
+- **Text `.scp` and `.xml`:** ScpEditor opens both. Steam's level and include loaders look for `<script>` in the first eight bytes, ignoring case. A declaration, byte order mark or leading space can make the game treat text as packed data. Save the mission and each linked file as packed SCP for the game.
+- **XML:** the [parser](src/model.cpp) requires a single `Script` root, matching tags and valid control characters. It preserves comments, CDATA and mixed text in untouched content. Limits: 32 MiB uncompressed, 128 levels and 200,000 elements.
+- **Saving:** ScpEditor verifies a temporary file in the destination folder before replacing the original. It creates no `.bak` files. If saving fails, the document stays open. Undo keeps the last 100 snapshots.
+
+## Build
+
+If you downloaded `scpeditor.exe`, you can run it directly. To build from [source](src/) with w64devkit, run `.\tools\script\build.bat local` from the workspace root. The result is `tools\bin\scpeditor.exe`. See [tests/](tests/) for operation and UI checks.
+
+For automatic installation, put the game folder on the first line of `tools\script\deploy.local.txt`. Close the editor and run `.\tools\script\build.bat` without `local`. The build installs and verifies `scpeditor.exe` in that folder. Remove the configuration file to disable automatic installation.
