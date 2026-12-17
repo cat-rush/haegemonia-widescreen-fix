@@ -1,6 +1,6 @@
 # Haegemonia: Legions of Iron — Widescreen Fix
 
-Play the **Windows Steam edition of Haegemonia: Legions of Iron** in 16:9 at 1920×1080, 2560×1440 or 3840×2160. The fix widens the view while keeping the interface, text and mouse targets in proportion.
+Play the **Haegemonia: Legions of Iron** in 16:9 at 1920×1080, 2560×1440 or 3840×2160. The fix widens the view while keeping the interface, text and mouse targets in proportion.
 
 **Source: 1.1-v140-stable** · [release-1.1](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/v1.1) · [Installation](assets/release-1.1/README.txt) · [Manual setup and removal](assets/release-1.1/MANUAL.txt) · [tools-1.2](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/tools-1.2)
 
