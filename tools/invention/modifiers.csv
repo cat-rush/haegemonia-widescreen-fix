@@ -1,0 +1,273 @@
+Index,Modifier,Source,Assignments,Invention values,First invention,Other INF references,Name VA
+0,PRODUCTION,Invention,9,"5, 10, 15, 20, 25, 30, 35, 50",Rob_bas01 (Planettech Robotics.txt:4),heroskills.inf [ENGINEER] ValuePerLevel=5; heroskills.inf [GIFTED_GOVERNOR] ValuePerLevel=3; heroskills.inf [MINER] ValuePerLevel=2; heroskills.inf [ENVIRONMENTALIST] ValuePerLevel=5; heroskills.inf [TYRANT] ValuePerLevel=15,0xC34250
+1,AUTO_TERRAFORM,Invention,1,1,rac_kariak_1 (Planettech Sociology.txt:34),,0xC3425C
+2,RESEARCH_POINT,Invention,4,"5, 10, 15, 20",Soc_bas02 (Planettech Sociology.txt:6),,0xC3426C
+3,MAX_POPULATION,Invention,7,"15, 20, 25, 30, 40",Bio_adv04 (Planettech Biotechnologies.txt:12),heroskills.inf [GIFTED_GOVERNOR] ValuePerLevel=4,0xC3427C
+4,POPULATION_GROWTH,Invention,7,"10, 20, 40",Bio_bas02 (Planettech Biotechnologies.txt:6),heroskills.inf [GUNNER] ValuePerLevel=-1; heroskills.inf [GIFTED_GOVERNOR] ValuePerLevel=2; heroskills.inf [HEALER] ValuePerLevel=7; heroskills.inf [ASSIMILATOR] ValuePerLevel=2; heroskills.inf [ENVIRONMENTALIST] ValuePerLevel=3,0xC3428C
+5,UPKEEP,Invention,4,"10, 25, 30, 50",Rob_bas04 (Planettech Robotics.txt:7),heroskills.inf [ECONOMIST] ValuePerLevel=-3,0xC342A0
+6,MINE,Invention,3,"20, 50, 100",Sh_bas20 (SHIP TECHNOLOGY Equipment.txt:9),heroskills.inf [MINER] ValuePerLevel=10,0xC342A8
+7,MORALE,Invention,12,"-5, 5, 10, 15",Rob_bas03 (Planettech Robotics.txt:6),heroskills.inf [POLITICIAN] ValuePerLevel=2; heroskills.inf [ASSIMILATOR] ValuePerLevel=5; heroskills.inf [TYRANT] ValuePerLevel=-3,0xC342B0
+8,MORALE_POSITIVE_CHANGE,Registry only,0,,,,0xC342B8
+9,MAX_MORALE,Invention,10,"-5, 5, 10, 15, 20, 25, 30",Bio_adv07 (Planettech Biotechnologies.txt:16),heroskills.inf [GUNNER] ValuePerLevel=-2; heroskills.inf [POLITICIAN] ValuePerLevel=3,0xC342D0
+10,TAX,Invention,4,"10, 20, 25, 50",Soc_bas09 (Planettech Sociology.txt:12),heroskills.inf [POLITICIAN] ValuePerLevel=2; heroskills.inf [ECONOMIST] ValuePerLevel=8,0xC342DC
+11,RESEARCH,Invention,3,"20, 25, 50",Soc_adv04 (Planettech Sociology.txt:15),heroskills.inf [SCIENTIST] ValuePerLevel=5,0xC342E0
+12,RESEARCH_CAPACITY,Registry only,0,,,,0xC342EC
+13,TRADE,Invention,4,"10, 20, 25, 50",Soc_bas05 (Planettech Sociology.txt:8),,0xC34300
+14,PRODUCTION_SLIDER_SPEED,Invention,2,"100, 400",Soc_adv04 (Planettech Sociology.txt:15),,0xC34308
+15,SHIP_HP,Invention,5,"10, 15, 20, 35, 50",Sh_bas18 (SHIP TECHNOLOGY Equipment2.txt:14),heroskills.inf [ENGINEER] ValuePerLevel=5; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=5,0xC34320
+16,SHIP_REPAIR,Invention,6,"20, 40, 50, 100, 200",Gns_bas04 (SHIP TECHNOLOGY GENERAL SHIP TECHNOLOGY.txt:7),heroskills.inf [ENGINEER] ValuePerLevel=10,0xC34328
+17,REPAIR_RATE,Invention,2,"20, 50",Rob_adv02 (Planettech Robotics.txt:12),,0xC34334
+18,SHIP_SPEED,Invention,6,"5, 10, 20, 30",Sh_bas10 (SHIP TECHNOLOGY Equipment.txt:7),heroskills.inf [NAVIGATOR] ValuePerLevel=5; heroskills.inf [SQUAD_LEADER] ValuePerLevel=2; heroskills.inf [EXPLORER] ValuePerLevel=2,0xC34340
+19,SHIP_SPEED_2,Other INF,0,,,heroskills.inf [NEBULAE_EFFECT] ValuePerLevel=-75; heroskills.inf [MICROASTEROID_EFFECT] ValuePerLevel=-50; heroskills.inf [BLACKHOLE_EFFECT] ValuePerLevel=-90,0xC3434C
+20,SHIP_SPEED_ABSOLUTE,Registry only,0,,,,0xC3435C
+21,SHIP_TURN,Invention,4,"10, 25, 50",Sh_had01 (SHIP TECHNOLOGY Equipment.txt:15),heroskills.inf [SQUAD_LEADER] ValuePerLevel=5,0xC34370
+22,SHIP_VIEW,Invention,5,"10, 15, 20, 30, 40",Sh_bas12 (SHIP TECHNOLOGY Equipment.txt:8),heroskills.inf [SQUAD_LEADER] ValuePerLevel=3; heroskills.inf [EXPLORER] ValuePerLevel=10,0xC3437C
+23,SHIP_VIEW_2,Other INF,0,,,heroskills.inf [NEBULAE_EFFECT] ValuePerLevel=-75; heroskills.inf [MICROASTEROID_EFFECT] ValuePerLevel=-50,0xC34388
+24,SUN_PROTECTION,Invention,2,"50, 90",Sh_adv10 (SHIP TECHNOLOGY Equipment2.txt:23),,0xC34394
+25,DARZOKHQ_FIELD_PROTECTION,Invention,1,100,Sh_bas20 (SHIP TECHNOLOGY Equipment2.txt:15),,0xC343A4
+26,MINE_DAMAGE,Invention,1,50,Gns_had02 (SHIP TECHNOLOGY GENERAL SHIP TECHNOLOGY.txt:17),,0xC343C0
+27,DAMAGE_PER_SEC_RELATIVE,Other INF,0,,,heroskills.inf [BLACKHOLE_EFFECT] ValuePerLevel=1; heroskills.inf [DARZOK_HQ_EFFECT] ValuePerLevel=1,0xC343CC
+28,DAMAGE_PER_SEC_RELATIVE_BIGSHIP,Other INF,0,,,heroskills.inf [MICROASTEROID_EFFECT] ValuePerLevel=2,0xC343E4
+29,DAMAGE_PER_SEC_ABSOLUTE,Other INF,0,,,heroskills.inf [SUN_EFFECT] ValuePerLevel=10,0xC34404
+30,START_RANK,Invention,2,"3, 5",Soc_adv09 (Planettech Sociology.txt:19),,0xC3441C
+31,SPY_DEFENSIVE,Invention,3,"5, 20, 30",spy_bas16 (SHIP TECHNOLOGY SPY TECHNOLOGY.txt:7),,0xC34428
+32,SPY_CAUGHT,Invention,3,"5, 10, 20",spy_bas02 (SHIP TECHNOLOGY SPY TECHNOLOGY.txt:6),,0xC34438
+33,SPY_TIME,Other INF,0,,,heroskills.inf [SPY_MASTER] ValuePerLevel=5; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2; spymissions.inf [STEAL_MONEY] ModifierTime1; spymissions.inf [ACQUIRE_EMPIRE_INFORMATION] ModifierTime1; spymissions.inf [ACQUIRE_PLANET_INFORMATION] ModifierTime1; spymissions.inf [ACQUIRE_TECH_TREE] ModifierTime1; spymissions.inf [ACQUIRE_SYSTEM_MILITARY_INFORMATION] ModifierTime1; spymissions.inf [STEAL_INVENTION] ModifierTime1; spymissions.inf [SABOTAGE_DEFENSES] ModifierTime1; spymissions.inf [SABOTAGE_SHIP] ModifierTime1; spymissions.inf [ASSASSINATE_LEADER] ModifierTime1; spymissions.inf [PROPAGANDA] ModifierTime1,0xC34444
+34,SPY_INFO_TIME,Invention,1,25,spy_bas09 (SHIP TECHNOLOGY SPY TECHNOLOGY.txt:11),heroskills.inf [INFO_MASTER] ValuePerLevel=5; spymissions.inf [ACQUIRE_EMPIRE_INFORMATION] ModifierTime2; spymissions.inf [ACQUIRE_PLANET_INFORMATION] ModifierTime2; spymissions.inf [ACQUIRE_TECH_TREE] ModifierTime2; spymissions.inf [ACQUIRE_SYSTEM_MILITARY_INFORMATION] ModifierTime2,0xC34450
+35,SPY_SABOTAGE_TIME,Other INF,0,,,heroskills.inf [SABOTEUR] ValuePerLevel=5; spymissions.inf [SABOTAGE_DEFENSES] ModifierTime2; spymissions.inf [SABOTAGE_SHIP] ModifierTime2,0xC34460
+36,SPY_ASSASSIN_TIME,Other INF,0,,,spymissions.inf [ASSASSINATE_LEADER] ModifierTime2,0xC34474
+37,SPY_PROPAGANDA_TIME,Other INF,0,,,heroskills.inf [PROPAGANDIST] ValuePerLevel=5; spymissions.inf [PROPAGANDA] ModifierTime2,0xC34488
+38,SPY_STEAL_TIME,Invention,2,"10, 20",spy_bas18 (SHIP TECHNOLOGY SPY TECHNOLOGY.txt:19),heroskills.inf [TECH_GRABBER] ValuePerLevel=5; spymissions.inf [STEAL_MONEY] ModifierTime2; spymissions.inf [STEAL_INVENTION] ModifierTime2,0xC3449C
+39,SPY_HUNTER_TIME,Other INF,0,,,heroskills.inf [SPY_HUNTER] ValuePerLevel=10; spymissions.inf [HUNT_ENEMY_SPY] ModifierTime2,0xC344AC
+40,SPY_SUCCESS,Invention,3,"5, 10, 20",spy_bas04 (SHIP TECHNOLOGY SPY TECHNOLOGY.txt:12),spymissions.inf [STEAL_MONEY] ModifierChance1; spymissions.inf [ACQUIRE_EMPIRE_INFORMATION] ModifierChance1; spymissions.inf [ACQUIRE_PLANET_INFORMATION] ModifierChance1; spymissions.inf [ACQUIRE_TECH_TREE] ModifierChance1; spymissions.inf [ACQUIRE_SYSTEM_MILITARY_INFORMATION] ModifierChance1; spymissions.inf [STEAL_INVENTION] ModifierChance1; spymissions.inf [SABOTAGE_DEFENSES] ModifierChance1; spymissions.inf [SABOTAGE_SHIP] ModifierChance1; spymissions.inf [ASSASSINATE_LEADER] ModifierChance1; spymissions.inf [HUNT_ENEMY_SPY] ModifierChance1; spymissions.inf [PROPAGANDA] ModifierChance1,0xC344BC
+41,SPY_INFO_SUCCESS,Invention,2,"10, 20",spy_bas01 (SHIP TECHNOLOGY SPY TECHNOLOGY.txt:5),heroskills.inf [INFO_MASTER] ValuePerLevel=2; spymissions.inf [ACQUIRE_EMPIRE_INFORMATION] ModifierChance2; spymissions.inf [ACQUIRE_PLANET_INFORMATION] ModifierChance2; spymissions.inf [ACQUIRE_TECH_TREE] ModifierChance2; spymissions.inf [ACQUIRE_SYSTEM_MILITARY_INFORMATION] ModifierChance2,0xC344C8
+42,SPY_SABOTAGE_SUCCESS,Invention,3,"10, 20, 30",spy_bas03 (SHIP TECHNOLOGY SPY TECHNOLOGY.txt:8),heroskills.inf [SABOTEUR] ValuePerLevel=2; spymissions.inf [SABOTAGE_DEFENSES] ModifierChance2; spymissions.inf [SABOTAGE_SHIP] ModifierChance2,0xC344DC
+43,SPY_ASSASSIN_SUCCESS,Invention,1,10,spy_bas05 (SHIP TECHNOLOGY SPY TECHNOLOGY.txt:17),spymissions.inf [ASSASSINATE_LEADER] ModifierChance2; spymissions.inf [HUNT_ENEMY_SPY] ModifierChance2,0xC344F4
+44,SPY_PROPAGANDA_SUCCESS,Invention,1,10,spy_bas06 (SHIP TECHNOLOGY SPY TECHNOLOGY.txt:18),heroskills.inf [PROPAGANDIST] ValuePerLevel=2; spymissions.inf [PROPAGANDA] ModifierChance2,0xC3450C
+45,SPY_STEAL_SUCCESS,Invention,2,"5, 15",spy_bas18 (SHIP TECHNOLOGY SPY TECHNOLOGY.txt:19),heroskills.inf [TECH_GRABBER] ValuePerLevel=2; spymissions.inf [STEAL_MONEY] ModifierChance2; spymissions.inf [STEAL_INVENTION] ModifierChance2,0xC34524
+46,BRILLIANCE,Invention,1,50,rac_kariak_4 (Planettech Sociology.txt:37),heroskills.inf [BRILLIANCE] ValuePerLevel=8; heroskills.inf [SQUAD_LEADER] ValuePerLevel=4,0xC34538
+47,ARMOR_ABSORB,Registry only,0,,,,0xC34544
+48,ARMOR_ABSORBFORPOD,Registry only,0,,,,0xC34554
+49,SHIELD_ENABLE,Invention,6,1,Rob_bas03 (Planettech Robotics.txt:6),,0xC34568
+50,SHIELD_ABSORB,Invention,4,"20, 30, 40, 60",Rob_bas03 (Planettech Robotics.txt:6),heroskills.inf [STRATEGIST] ValuePerLevel=1; heroskills.inf [SHIELD_MASTER] ValuePerLevel=3,0xC34578
+51,SHIELD_GOESUP,Invention,6,"20, 30, 50, 70, 75",Rob_bas03 (Planettech Robotics.txt:6),heroskills.inf [SHIELD_MASTER] ValuePerLevel=3,0xC34588
+52,SHIELD_STUNTIME,Registry only,0,,,,0xC34598
+53,SHIELD_LASER_ABSORB,Invention,2,"50, 75",Rob_adv05 (Planettech Robotics.txt:15),,0xC345A8
+54,SHIELD_ION_ABSORB,Invention,2,"50, 75",Rob_adv05 (Planettech Robotics.txt:15),,0xC345BC
+55,SHIELD_PROTON_ABSORB,Invention,2,"50, 75",Rob_adv05 (Planettech Robotics.txt:15),,0xC345D0
+56,SHIELD_QUANTUM_ABSORB,Invention,2,"50, 75",Rob_adv05 (Planettech Robotics.txt:15),,0xC345E8
+57,SHIELD_MISSILE_ABSORB,Invention,2,"30, 50",Rob_adv05 (Planettech Robotics.txt:15),,0xC34600
+58,SHIELD_ROCKET_ABSORB,Invention,2,"30, 50",Rob_adv05 (Planettech Robotics.txt:15),,0xC34618
+59,SHIELD_TORPEDO_ABSORB,Invention,2,"30, 50",Rob_adv05 (Planettech Robotics.txt:15),,0xC34630
+60,ECM_DELAY,Invention,3,"4, 5, 6",Sh_bas15 (SHIP TECHNOLOGY Equipment2.txt:11),,0xC34648
+61,ECM_CHANCE,Invention,3,"40, 60, 80",Sh_bas15 (SHIP TECHNOLOGY Equipment2.txt:11),,0xC34654
+62,ECM_RADIUS,Invention,3,"40, 70, 100",Sh_bas15 (SHIP TECHNOLOGY Equipment2.txt:11),,0xC34660
+63,LASER_CANNON_TURRETSPEED,Registry only,0,,,,0xC3466C
+64,LASER_CANNON_KILL,Registry only,0,,,,0xC34688
+65,LASER_CANNON_DAMAGE,Other INF,0,,,heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC3469C
+66,LASER_CANNON_AREAEFFECT,Registry only,0,,,,0xC346B0
+67,LASER_CANNON_STUNCHANCE,Registry only,0,,,,0xC346C8
+68,LASER_CANNON_ECMRESIST,Registry only,0,,,,0xC346E0
+69,LASER_CANNON_ACCURACY,Invention,6,"5, 10, 20, 25",Sh_bas14 (SHIP TECHNOLOGY Equipment2.txt:10),heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC346F8
+70,LASER_CANNON_RATEOFFIRE,Invention,1,-5,Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC34710
+71,LASER_CANNON_STARTSPEED,Registry only,0,,,,0xC34728
+72,LASER_CANNON_MAXSPEED,Registry only,0,,,,0xC34740
+73,LASER_CANNON_ACCELERATION,Registry only,0,,,,0xC34758
+74,LASER_CANNON_MAXANGULAR,Registry only,0,,,,0xC34774
+75,LASER_CANNON_RANGE,Other INF,0,,,heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC3478C
+76,LASER_CANNON_SHOOTANGLE,Registry only,0,,,,0xC347A0
+77,LASER_TURRET_TURRETSPEED,Registry only,0,,,,0xC347B8
+78,LASER_TURRET_KILL,Registry only,0,,,,0xC347D4
+79,LASER_TURRET_DAMAGE,Other INF,0,,,heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC347E8
+80,LASER_TURRET_AREAEFFECT,Registry only,0,,,,0xC347FC
+81,LASER_TURRET_STUNCHANCE,Registry only,0,,,,0xC34814
+82,LASER_TURRET_ECMRESIST,Registry only,0,,,,0xC3482C
+83,LASER_TURRET_ACCURACY,Invention,6,"5, 10, 20, 25",Sh_bas14 (SHIP TECHNOLOGY Equipment2.txt:10),heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC34844
+84,LASER_TURRET_RATEOFFIRE,Invention,1,-5,Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC3485C
+85,LASER_TURRET_STARTSPEED,Registry only,0,,,,0xC34874
+86,LASER_TURRET_MAXSPEED,Registry only,0,,,,0xC3488C
+87,LASER_TURRET_ACCELERATION,Registry only,0,,,,0xC348A4
+88,LASER_TURRET_MAXANGULAR,Registry only,0,,,,0xC348C0
+89,LASER_TURRET_RANGE,Other INF,0,,,heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC348D8
+90,LASER_TURRET_SHOOTANGLE,Registry only,0,,,,0xC348EC
+91,LASER_BLASTER_TURRETSPEED,Registry only,0,,,,0xC34904
+92,LASER_BLASTER_KILL,Registry only,0,,,,0xC34920
+93,LASER_BLASTER_DAMAGE,Other INF,0,,,heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC34934
+94,LASER_BLASTER_AREAEFFECT,Registry only,0,,,,0xC3494C
+95,LASER_BLASTER_STUNCHANCE,Registry only,0,,,,0xC34968
+96,LASER_BLASTER_ECMRESIST,Registry only,0,,,,0xC34984
+97,LASER_BLASTER_ACCURACY,Invention,6,"5, 10, 20, 25",Sh_bas14 (SHIP TECHNOLOGY Equipment2.txt:10),heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC3499C
+98,LASER_BLASTER_RATEOFFIRE,Invention,1,-5,Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC349B4
+99,LASER_BLASTER_STARTSPEED,Registry only,0,,,,0xC349D0
+100,LASER_BLASTER_MAXSPEED,Registry only,0,,,,0xC349EC
+101,LASER_BLASTER_ACCELERATION,Registry only,0,,,,0xC34A04
+102,LASER_BLASTER_MAXANGULAR,Registry only,0,,,,0xC34A20
+103,LASER_BLASTER_RANGE,Other INF,0,,,heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC34A3C
+104,LASER_BLASTER_SHOOTANGLE,Registry only,0,,,,0xC34A50
+105,ION_CANNON_TURRETSPEED,Registry only,0,,,,0xC34A6C
+106,ION_CANNON_KILL,Registry only,0,,,,0xC34A84
+107,ION_CANNON_DAMAGE,Invention,3,"10, 30, 40",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC34A94
+108,ION_CANNON_AREAEFFECT,Registry only,0,,,,0xC34AA8
+109,ION_CANNON_STUNCHANCE,Invention,2,"0, 1",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),,0xC34AC0
+110,ION_CANNON_ECMRESIST,Registry only,0,,,,0xC34AD8
+111,ION_CANNON_ACCURACY,Other INF,0,,,heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC34AF0
+112,ION_CANNON_RATEOFFIRE,Invention,3,"-25, -10, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC34B04
+113,ION_CANNON_STARTSPEED,Registry only,0,,,,0xC34B1C
+114,ION_CANNON_MAXSPEED,Registry only,0,,,,0xC34B34
+115,ION_CANNON_ACCELERATION,Registry only,0,,,,0xC34B48
+116,ION_CANNON_MAXANGULAR,Registry only,0,,,,0xC34B60
+117,ION_CANNON_RANGE,Invention,3,"10, 20",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC34B78
+118,ION_CANNON_SHOOTANGLE,Registry only,0,,,,0xC34B8C
+119,ION_TURRET_TURRETSPEED,Registry only,0,,,,0xC34BA4
+120,ION_TURRET_KILL,Registry only,0,,,,0xC34BBC
+121,ION_TURRET_DAMAGE,Invention,4,"10, 20, 30, 40",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC34BCC
+122,ION_TURRET_AREAEFFECT,Registry only,0,,,,0xC34BE0
+123,ION_TURRET_STUNCHANCE,Invention,4,"1, 2",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),,0xC34BF8
+124,ION_TURRET_ECMRESIST,Registry only,0,,,,0xC34C10
+125,ION_TURRET_ACCURACY,Other INF,0,,,heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC34C28
+126,ION_TURRET_RATEOFFIRE,Invention,3,"-25, -10, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC34C3C
+127,ION_TURRET_STARTSPEED,Registry only,0,,,,0xC34C54
+128,ION_TURRET_MAXSPEED,Registry only,0,,,,0xC34C6C
+129,ION_TURRET_ACCELERATION,Registry only,0,,,,0xC34C80
+130,ION_TURRET_MAXANGULAR,Registry only,0,,,,0xC34C98
+131,ION_TURRET_RANGE,Invention,3,"10, 20",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC34CB0
+132,ION_TURRET_SHOOTANGLE,Registry only,0,,,,0xC34CC4
+133,ION_BLASTER_TURRETSPEED,Registry only,0,,,,0xC34CDC
+134,ION_BLASTER_KILL,Invention,1,80,wio_had09 (WEAPON TECHNOLOGIES ION WEAPON TECH.txt:16),,0xC34CF4
+135,ION_BLASTER_DAMAGE,Invention,5,"10, 20, 30, 40",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC34D08
+136,ION_BLASTER_AREAEFFECT,Registry only,0,,,,0xC34D1C
+137,ION_BLASTER_STUNCHANCE,Invention,4,"3, 5, 6",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),,0xC34D34
+138,ION_BLASTER_ECMRESIST,Registry only,0,,,,0xC34D4C
+139,ION_BLASTER_ACCURACY,Other INF,0,,,heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC34D64
+140,ION_BLASTER_RATEOFFIRE,Invention,3,"-25, -10, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC34D7C
+141,ION_BLASTER_STARTSPEED,Registry only,0,,,,0xC34D94
+142,ION_BLASTER_MAXSPEED,Registry only,0,,,,0xC34DAC
+143,ION_BLASTER_ACCELERATION,Registry only,0,,,,0xC34DC4
+144,ION_BLASTER_MAXANGULAR,Registry only,0,,,,0xC34DE0
+145,ION_BLASTER_RANGE,Invention,4,"-5, 10, 20",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC34DF8
+146,ION_BLASTER_SHOOTANGLE,Registry only,0,,,,0xC34E0C
+147,PROTON_CANNON_TURRETSPEED,Registry only,0,,,,0xC34E24
+148,PROTON_CANNON_KILL,Registry only,0,,,,0xC34E40
+149,PROTON_CANNON_DAMAGE,Invention,3,"15, 25, 30",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC34E54
+150,PROTON_CANNON_AREAEFFECT,Registry only,0,,,,0xC34E6C
+151,PROTON_CANNON_STUNCHANCE,Registry only,0,,,,0xC34E88
+152,PROTON_CANNON_ECMRESIST,Registry only,0,,,,0xC34EA4
+153,PROTON_CANNON_ACCURACY,Invention,10,"-5, 5, 10, 15, 20, 25",Sh_bas14 (SHIP TECHNOLOGY Equipment2.txt:10),heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC34EBC
+154,PROTON_CANNON_RATEOFFIRE,Invention,3,"-20, -10, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC34ED4
+155,PROTON_CANNON_STARTSPEED,Registry only,0,,,,0xC34EF0
+156,PROTON_CANNON_MAXSPEED,Registry only,0,,,,0xC34F0C
+157,PROTON_CANNON_ACCELERATION,Registry only,0,,,,0xC34F24
+158,PROTON_CANNON_MAXANGULAR,Registry only,0,,,,0xC34F40
+159,PROTON_CANNON_RANGE,Invention,3,"-5, 15, 25",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC34F5C
+160,PROTON_CANNON_SHOOTANGLE,Registry only,0,,,,0xC34F70
+161,PROTON_TURRET_TURRETSPEED,Registry only,0,,,,0xC34F8C
+162,PROTON_TURRET_KILL,Registry only,0,,,,0xC34FA8
+163,PROTON_TURRET_DAMAGE,Invention,3,"15, 25, 30",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC34FBC
+164,PROTON_TURRET_AREAEFFECT,Registry only,0,,,,0xC34FD4
+165,PROTON_TURRET_STUNCHANCE,Registry only,0,,,,0xC34FF0
+166,PROTON_TURRET_ECMRESIST,Registry only,0,,,,0xC3500C
+167,PROTON_TURRET_ACCURACY,Invention,10,"-5, 5, 10, 15, 20, 25",Sh_bas14 (SHIP TECHNOLOGY Equipment2.txt:10),heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC35024
+168,PROTON_TURRET_RATEOFFIRE,Invention,3,"-25, -10, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC3503C
+169,PROTON_TURRET_STARTSPEED,Registry only,0,,,,0xC35058
+170,PROTON_TURRET_MAXSPEED,Registry only,0,,,,0xC35074
+171,PROTON_TURRET_ACCELERATION,Registry only,0,,,,0xC3508C
+172,PROTON_TURRET_MAXANGULAR,Registry only,0,,,,0xC350A8
+173,PROTON_TURRET_RANGE,Invention,3,"-5, 15, 25",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC350C4
+174,PROTON_TURRET_SHOOTANGLE,Registry only,0,,,,0xC350D8
+175,PROTON_BLASTER_TURRETSPEED,Registry only,0,,,,0xC350F4
+176,PROTON_BLASTER_KILL,Invention,2,"35, 85",wpr_adv11 (WEAPON TECHNOLOGIES PROTON WEAPON TECH.txt:11),,0xC35110
+177,PROTON_BLASTER_DAMAGE,Invention,3,"15, 25, 30",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC35124
+178,PROTON_BLASTER_AREAEFFECT,Registry only,0,,,,0xC3513C
+179,PROTON_BLASTER_STUNCHANCE,Registry only,0,,,,0xC35158
+180,PROTON_BLASTER_ECMRESIST,Registry only,0,,,,0xC35174
+181,PROTON_BLASTER_ACCURACY,Invention,10,"-5, 5, 10, 15, 20, 25",Sh_bas14 (SHIP TECHNOLOGY Equipment2.txt:10),heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC35190
+182,PROTON_BLASTER_RATEOFFIRE,Invention,3,"-25, -10, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC351A8
+183,PROTON_BLASTER_STARTSPEED,Registry only,0,,,,0xC351C4
+184,PROTON_BLASTER_MAXSPEED,Registry only,0,,,,0xC351E0
+185,PROTON_BLASTER_ACCELERATION,Registry only,0,,,,0xC351F8
+186,PROTON_BLASTER_MAXANGULAR,Registry only,0,,,,0xC35214
+187,PROTON_BLASTER_RANGE,Invention,3,"-5, 15, 25",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC35230
+188,PROTON_BLASTER_SHOOTANGLE,Registry only,0,,,,0xC35248
+189,QUANTUM_CANNON_TURRETSPEED,Registry only,0,,,,0xC35264
+190,QUANTUM_CANNON_KILL,Registry only,0,,,,0xC35280
+191,QUANTUM_CANNON_DAMAGE,Invention,3,"15, 30, 35",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC35294
+192,QUANTUM_CANNON_AREAEFFECT,Invention,3,"40, 50, 120",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),,0xC352AC
+193,QUANTUM_CANNON_STUNCHANCE,Registry only,0,,,,0xC352C8
+194,QUANTUM_CANNON_ECMRESIST,Registry only,0,,,,0xC352E4
+195,QUANTUM_CANNON_ACCURACY,Invention,10,"-5, 5, 10, 20, 25, 30",Sh_bas14 (SHIP TECHNOLOGY Equipment2.txt:10),heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC35300
+196,QUANTUM_CANNON_RATEOFFIRE,Invention,5,"-25, -10, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC35318
+197,QUANTUM_CANNON_STARTSPEED,Registry only,0,,,,0xC35334
+198,QUANTUM_CANNON_MAXSPEED,Registry only,0,,,,0xC35350
+199,QUANTUM_CANNON_ACCELERATION,Registry only,0,,,,0xC35368
+200,QUANTUM_CANNON_MAXANGULAR,Registry only,0,,,,0xC35384
+201,QUANTUM_CANNON_RANGE,Invention,2,"10, 25",wqu_bas05 (WEAPON TECHNOLOGIES QUANTUM WEAPON TECH.txt:6),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC353A0
+202,QUANTUM_CANNON_SHOOTANGLE,Registry only,0,,,,0xC353B8
+203,QUANTUM_TURRET_TURRETSPEED,Registry only,0,,,,0xC353D4
+204,QUANTUM_TURRET_KILL,Registry only,0,,,,0xC353F0
+205,QUANTUM_TURRET_DAMAGE,Invention,4,"15, 30, 35",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC35404
+206,QUANTUM_TURRET_AREAEFFECT,Invention,3,"40, 50, 120",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),,0xC3541C
+207,QUANTUM_TURRET_STUNCHANCE,Registry only,0,,,,0xC35438
+208,QUANTUM_TURRET_ECMRESIST,Registry only,0,,,,0xC35454
+209,QUANTUM_TURRET_ACCURACY,Invention,10,"-5, 5, 10, 20, 25, 30",Sh_bas14 (SHIP TECHNOLOGY Equipment2.txt:10),heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [WEAPON_MASTER] ValuePerLevel=2; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC35470
+210,QUANTUM_TURRET_RATEOFFIRE,Invention,4,"-25, -15, -10, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC35488
+211,QUANTUM_TURRET_STARTSPEED,Registry only,0,,,,0xC354A4
+212,QUANTUM_TURRET_MAXSPEED,Registry only,0,,,,0xC354C0
+213,QUANTUM_TURRET_ACCELERATION,Registry only,0,,,,0xC354D8
+214,QUANTUM_TURRET_MAXANGULAR,Registry only,0,,,,0xC354F4
+215,QUANTUM_TURRET_RANGE,Invention,2,"10, 25",wqu_bas05 (WEAPON TECHNOLOGIES QUANTUM WEAPON TECH.txt:6),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC35510
+216,QUANTUM_TURRET_SHOOTANGLE,Registry only,0,,,,0xC35528
+217,QUANTUM_BLASTER_TURRETSPEED,Registry only,0,,,,0xC35544
+218,QUANTUM_BLASTER_KILL,Invention,1,30,wqu_bas06 (WEAPON TECHNOLOGIES QUANTUM WEAPON TECH.txt:7),,0xC35560
+219,QUANTUM_BLASTER_DAMAGE,Invention,4,"15, 30, 35",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC35578
+220,QUANTUM_BLASTER_AREAEFFECT,Invention,3,"40, 50, 120",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),,0xC35590
+221,QUANTUM_BLASTER_STUNCHANCE,Registry only,0,,,,0xC355AC
+222,QUANTUM_BLASTER_ECMRESIST,Registry only,0,,,,0xC355C8
+223,QUANTUM_BLASTER_ACCURACY,Invention,10,"-5, 5, 10, 20, 25, 30",Sh_bas14 (SHIP TECHNOLOGY Equipment2.txt:10),heroskills.inf [GUNNER] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=1,0xC355E4
+224,QUANTUM_BLASTER_RATEOFFIRE,Invention,4,"-25, -15, -10, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC35600
+225,QUANTUM_BLASTER_STARTSPEED,Registry only,0,,,,0xC3561C
+226,QUANTUM_BLASTER_MAXSPEED,Registry only,0,,,,0xC35638
+227,QUANTUM_BLASTER_ACCELERATION,Registry only,0,,,,0xC35654
+228,QUANTUM_BLASTER_MAXANGULAR,Registry only,0,,,,0xC35674
+229,QUANTUM_BLASTER_RANGE,Invention,2,"10, 25",wqu_bas05 (WEAPON TECHNOLOGIES QUANTUM WEAPON TECH.txt:6),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC35690
+230,QUANTUM_BLASTER_SHOOTANGLE,Registry only,0,,,,0xC356A8
+231,MISSILE_TURRETSPEED,Registry only,0,,,,0xC356C4
+232,MISSILE_KILL,Invention,1,50,Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC356D8
+233,MISSILE_DAMAGE,Invention,5,"20, 25, 40, 50, 55",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC356E8
+234,MISSILE_AREAEFFECT,Registry only,0,,,,0xC356F8
+235,MISSILE_STUNCHANCE,Invention,1,1,wmi_adv09 (WEAPON TECHNOLOGIES MISSILE WEAPON TECH.txt:12),,0xC3570C
+236,MISSILE_ECMRESIST,Invention,4,"10, 25, 40",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),,0xC35720
+237,MISSILE_RATEOFFIRE,Invention,2,"-20, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC35734
+238,MISSILE_STARTSPEED,Registry only,0,,,,0xC35748
+239,MISSILE_MAXSPEED,Invention,2,"-5, 10",wmi_adv05 (WEAPON TECHNOLOGIES MISSILE WEAPON TECH.txt:9),,0xC3575C
+240,MISSILE_ACCELERATION,Registry only,0,,,,0xC35770
+241,MISSILE_MAXANGULAR,Registry only,0,,,,0xC35788
+242,MISSILE_RANGE,Invention,3,"10, 25, 30",wmi_bas05 (WEAPON TECHNOLOGIES MISSILE WEAPON TECH.txt:6),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC3579C
+243,MISSILE_SHOOTANGLE,Registry only,0,,,,0xC357AC
+244,ROCKET_TURRETSPEED,Registry only,0,,,,0xC357C0
+245,ROCKET_KILL,Invention,1,50,Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC357D4
+246,ROCKET_DAMAGE,Invention,5,"20, 25, 40, 50, 55",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC357E0
+247,ROCKET_AREAEFFECT,Registry only,0,,,,0xC357F0
+248,ROCKET_STUNCHANCE,Invention,1,3,wmi_adv09 (WEAPON TECHNOLOGIES MISSILE WEAPON TECH.txt:12),,0xC35804
+249,ROCKET_ECMRESIST,Invention,4,"10, 25, 40",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),,0xC35818
+250,ROCKET_RATEOFFIRE,Invention,2,"-20, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC3582C
+251,ROCKET_STARTSPEED,Registry only,0,,,,0xC35840
+252,ROCKET_MAXSPEED,Invention,2,"-5, 10",wmi_adv05 (WEAPON TECHNOLOGIES MISSILE WEAPON TECH.txt:9),,0xC35854
+253,ROCKET_ACCELERATION,Registry only,0,,,,0xC35864
+254,ROCKET_MAXANGULAR,Registry only,0,,,,0xC35878
+255,ROCKET_RANGE,Invention,3,"10, 25, 30",wmi_bas05 (WEAPON TECHNOLOGIES MISSILE WEAPON TECH.txt:6),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC3588C
+256,ROCKET_SHOOTANGLE,Registry only,0,,,,0xC3589C
+257,TORPEDO_TURRETSPEED,Registry only,0,,,,0xC358B0
+258,TORPEDO_KILL,Invention,2,"50, 100",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC358C4
+259,TORPEDO_DAMAGE,Invention,5,"20, 25, 40, 50, 55",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),heroskills.inf [STRATEGIST] ValuePerLevel=4; heroskills.inf [FIRE_COORDINATOR] ValuePerLevel=6; heroskills.inf [FOR_UNIT_LEVELLING] ValuePerLevel=2,0xC358D4
+260,TORPEDO_AREAEFFECT,Registry only,0,,,,0xC358E4
+261,TORPEDO_STUNCHANCE,Invention,1,10,wmi_adv09 (WEAPON TECHNOLOGIES MISSILE WEAPON TECH.txt:12),,0xC358F8
+262,TORPEDO_ECMRESIST,Invention,4,"10, 25, 40",Sh_bas16 (SHIP TECHNOLOGY Equipment2.txt:12),,0xC3590C
+263,TORPEDO_RATEOFFIRE,Invention,2,"-20, -5",Bio_adv03 (Planettech Biotechnologies.txt:11),,0xC35920
+264,TORPEDO_STARTSPEED,Registry only,0,,,,0xC35934
+265,TORPEDO_MAXSPEED,Invention,2,"-5, 10",wmi_adv05 (WEAPON TECHNOLOGIES MISSILE WEAPON TECH.txt:9),,0xC35948
+266,TORPEDO_ACCELERATION,Registry only,0,,,,0xC3595C
+267,TORPEDO_MAXANGULAR,Registry only,0,,,,0xC35974
+268,TORPEDO_RANGE,Invention,3,"10, 25, 30",wmi_bas05 (WEAPON TECHNOLOGIES MISSILE WEAPON TECH.txt:6),heroskills.inf [WEAPON_MASTER] ValuePerLevel=4,0xC35988
+269,TORPEDO_SHOOTANGLE,Registry only,0,,,,0xC35998
+270,SOLONBASE_WEAPON_STUNCHANCE,Invention,1,20,wio_stun4 (SHIP TECHNOLOGY Equipment2.txt:8),,0xC359AC
+271,DUMMY_MODIFIER,Placeholder,0,,,,0xC359C8
