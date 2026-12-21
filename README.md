@@ -51,7 +51,6 @@ The base Fix retains the original gameplay rules and skirmish limits. The additi
 | --- | --- | --- | --- |
 | `[Graphics]` | `SyncMode` | `0` | `0` off, `1` VSync, `2` variable refresh rate (VRR). |
 | `[Graphics]` | `FPSCap` | `300` | Manual frame limit in FPS. `0` disables the manual limit. |
-| `[Graphics]` | `ReflectionIntensity` | `0.75` | Ship reflection strength, from `0` to `1`. Disabling reflections preserves this value. |
 | `[QoL]` | `RotationBoost` | `3.2` | Camera response speed. Higher values shorten the settling time. |
 | `[QoL]` | `RotationSens` | `0.04` | Mouse sensitivity during camera rotation. |
 | `[QoL]` | `OverlappingLabels` | `1` | Starmap label overlap. `0` enables collision avoidance between labels. |
