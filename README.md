@@ -94,6 +94,17 @@ The build requires [w64devkit](https://github.com/skeeto/w64devkit) with 32-bit 
 
 The [core](hghook.c) uses D3DCompiler 47 to embed shaders. The [extension interface](nxremaster.h) is public. Nx Remaster is a separate, closed-source expansion, neither included nor required.
 
+### Release package
+
+[assets/release-1.2](assets/release-1.2/) contains the complete unpacked Windows release, including the installer, both font sets, game data and licenses. The [package builder](tools/package_release.py) requires Python 3.9 or later and no game installation.
+
+```powershell
+.\build.bat
+python tools\package_release.py
+```
+
+The builder combines the local DLLs and configuration with the release assets, updates the installer manifest and writes `release-1.2.zip` and `release-1.2.zip.sha256` in the project root. `python tools\package_release.py --repack` uses the shipped files without recompiling.
+
 ## Credits and license
 
 Unofficial mod by **.Nx**, developed with AI assistance. The Fix core is [MIT licensed](LICENSE.txt). Game content belongs to its respective owners. [d3d8to9](https://github.com/crosire/d3d8to9) is by Patrick Mours ([license](vendor/d3d8to9/LICENSE.txt)). The package includes the SIL Open Font License for Exo and Exo 2 glyphs. **FraktalTMG (Fraktal)** collected 115 original English campaign names by hand and developed [Haegemonia String Table Fixes](https://github.com/FraktalTMG/haegemonia-string-table-fixes/tree/83fcc68f72b173db39e1f7cfa52ff73145b7dc25). The shared table includes an additional fallback for `JAPAN_1056`.

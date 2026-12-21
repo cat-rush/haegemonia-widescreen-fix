@@ -1,0 +1,115 @@
+Haegemonia: Legions of Iron | Fix 1.2 | Windows Steam, GOG and Russian 1.07
+Installation for the Direct3D build | The text in this README was written by AI.
+
+Close the game and launcher before changing files. In Steam choose Manage >
+Browse local files. For GOG or Russian 1.07 open the game installation folder.
+Keep backups outside that folder, including your saves and INI files.
+
+Tested executables (SHA-256)
+---------------------------
+Steam Game.exe: 54e0f8f7571e04e4793a4496e437c1d1e51066d98b0366ebda384c695843cd52
+GOG Hgm.exe:    4f23e6f6c12e3b397ffa57c8040b3786b27b22dc356f3d1c9aa7fce56698dda3
+RU 1.07 Hgm.exe: 2ab393a126a23bb69176fa4820e8a8164db59c70d93476c4a8ef156e58f31365
+
+Steam and GOG can both show v1.09. Steam also has an Hgm.exe launcher.
+Use the same DLL pair in each installation and launch normally. Keep each
+edition's executable and language files. The Solon Heritage is unsupported.
+
+Upgrading on Steam
+------------------
+Back up your saves and any custom changes outside the game folder.
+In your Steam Library, right-click Haegemonia and select Properties >
+Installed Files > Verify integrity of game files. Wait for Steam to finish
+before installing 1.2.
+
+Default package
+---------------
+Extract release-1.2.zip outside the game. Run Install.bat and enter
+the game folder. Setup selects Fonts\1252 for Steam and GOG (English and Western
+European accents) or Fonts\1251 for Russian 1.07 (English and Cyrillic).
+Both variants go in GFX\Font. It installs the two DLLs, a 1024x1024
+GFX\Textures\Star-Loop.dds and, if missing, hghook.ini.
+
+Setup installs the corrected message window and portrait materials on all
+editions. Steam and GOG also get 116 missing campaign names and the classic
+main-menu logo if Haegemonia.png is missing. Restore removes only the
+unmodified logo added by setup.
+
+Setup checks the executable, stock Bink library and original Start.inf.
+It backs up recognized dgVoodoo D3D8/D3D9 wrappers. If it reports an unknown
+wrapper, move that file to your own backup before trying again. If Windows
+blocks the setup script, follow the manual steps below.
+
+Keep Nx-Fix-1.2-Backup in the game folder. Close the game and run the
+matching Restore.bat before upgrading or changing languages. Restoration
+checks installed files, restores previous files and leaves your INI in place.
+
+Manual installation
+---------------
+1. Move any existing D3D8.dll and D3D9.dll wrappers from the game folder
+   to your backup. A local D3D9.dll can keep dgVoodoo active. Do not touch
+   Windows system files.
+2. Copy these files from Payload beside Steam Game.exe or GOG/Russian Hgm.exe:
+     d3d8.dll        Fix core
+     d3d8to9.dll     Direct3D renderer
+   Leave the game's binkw32.dll alone. No bink_orig.dll is required.
+   For the package visuals, back up GFX\Font and GFX\Textures\Star-Loop.dds.
+   Copy the contents of ONE Fonts subfolder (see above) to GFX\Font, then
+   copy Payload\GFX\Textures\Star-Loop.dds into GFX\Textures.
+   Copy Payload\GFX\Interface\MainMenu\Haegemonia.png to GFX\Interface\MainMenu
+   if missing. Skip this PNG on Russian 1.07. Leave Haegemonia.dds in place.
+   Back up the files you replace below. Copy Payload\Shaders\Materials into
+   Shaders\Materials first, then copy Payload\GFX\Interface\Messages\message.BMOD
+   into GFX\Interface\Messages.
+   Steam and GOG only: from Payload\Game_Inf\GameText copy MISSING.txt first,
+   then gametexts.inf into Game_Inf\GameText. The list requires the names file.
+3. Keep your existing hghook.ini. If absent, the Fix creates it at startup
+   when the folder is writable. Edit it with the game closed. Each folder
+   has its own INI. The game may share registry settings such as resolution.
+4. Start the game and check for "widescreen-fix v1.2 by .Nx" on the main menu.
+   Choose your resolution in Options > Graphics.
+
+Graphics controls
+-----------------
+Window and Frame sync take effect after restarting the game. Frame sync
+offers Off, VSync and VRR support. Enable variable refresh in the driver
+for VRR. Set FPSCap only in hghook.ini (default 300, 0 for no manual cap).
+Frame sync and Reset to defaults both preserve this value.
+
+Advanced rendering and its eight effects update during play. Switching it
+off greys out those controls and keeps their selections. Reflections uses
+ReflectionsEnabled to switch between zero and your saved ReflectionIntensity.
+The Fix saves choices under [Graphics] in hghook.ini.
+
+F11 toggles cinematic mode. While following a unit, F11 hides the status
+line and keeps the camera on the same unit. Press F11 again to restore it.
+
+F10 saves a JPEG in Screenshots. Change ScreenshotKey under [QoL] to use
+another function key or set it to 0 to disable screenshots.
+
+Base game rules
+---------------
+This package does not install the 1.1 skirmish extension or Nx Remaster.
+If the menu shows +R, move the separate nxremaster.dll
+out of the game folder and restart to play with the original rules.
+
+Logs
+----
+Logs are saved beside Game.exe or Hgm.exe when the folder is writable.
+proj_log.txt starts fresh at launch. hghook-crash.log keeps crash reports
+across launches and can be empty after normal play.
+
+Look for 1.2-v335-stable in proj_log.txt to check the exact build.
+
+Remove a manual installation
+----------------------------
+Close the game. Remove the Fix's d3d8.dll and d3d8to9.dll.
+Restore your backed-up graphics wrappers under their original
+names. Keep your saves and personal settings. The original binkw32.dll stays
+in the game directory. Restore the previous fonts and Star-Loop.dds if replaced.
+If you added the classic logo, remove Haegemonia.png.
+Restore message.BMOD before restoring the materials or removing glassframe.mat.
+If you installed the names, restore gametexts.inf BEFORE removing MISSING.txt.
+
+Campaign names: FraktalTMG (115 names), plus the JAPAN_1056 fallback.
+https://github.com/FraktalTMG/haegemonia-string-table-fixes

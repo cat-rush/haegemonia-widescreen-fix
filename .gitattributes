@@ -3,6 +3,16 @@ private/** export-ignore
 stable/** export-ignore
 research/** export-ignore
 assets/** export-ignore
+assets/release-1.2 -export-ignore
+assets/release-1.2/** -export-ignore -text
+assets/release-1.2/Fonts/** binary
+assets/release-1.2/Payload/** binary
+assets/release-1.2/Payload/Game_Inf/GameText/MISSING.txt -text diff
+assets/release-1.2/Payload/hghook.ini -text diff
+MANUAL.txt -text
+LICENSE.txt -text
+hghook.ini -text
+vendor/d3d8to9/LICENSE.txt -text
 branches/** export-ignore
 docs/** export-ignore
 nxremaster.dll export-ignore

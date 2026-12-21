@@ -1,5 +1,3 @@
-** MISSING SHIP NAME FIXES
-** E1M2
 [JAPAN_941]
 Whip
 [JAPAN_942]
@@ -8,8 +6,6 @@ Jezebel
 Pig 1
 [JAPAN_944]
 Pig 2
-
-** E1M3
 [JAPAN_945]
 Helios-I
 [JAPAN_946]
@@ -22,19 +18,14 @@ IGC-I
 IGC-II
 [JAPAN_950]
 Tassos-I
-** intentionally duplicate
 [JAPAN_951]
 IGC-II
-
-** E1M4
 [JAPAN_952]
 Knife
 [JAPAN_953]
 Shield
 [JAPAN_954]
 Boxer
-
-** E1M5
 [JAPAN_955]
 Executor - I
 [JAPAN_956]
@@ -45,8 +36,6 @@ Executor - III
 Sentry 1
 [JAPAN_959]
 Sentry 2
-
-** M1M2
 [JAPAN_960]
 Cats
 [JAPAN_961]
@@ -61,8 +50,6 @@ Bug III
 Mantis I
 [JAPAN_966]
 Mantis II
-
-** M1M3
 [JAPAN_967]
 Bull 1
 [JAPAN_968]
@@ -91,8 +78,6 @@ Ham
 Eggs
 [JAPAN_980]
 Bread
-
-** M1M4
 [JAPAN_981]
 Breaker
 [JAPAN_982]
@@ -103,8 +88,6 @@ Grip 6
 Blaze 2
 [JAPAN_985]
 Blaze 3
-
-** M1M5
 [JAPAN_986]
 Claw 1
 [JAPAN_987]
@@ -125,8 +108,6 @@ Bison
 Denim
 [JAPAN_995]
 Leather
-
-** E2M1
 [JAPAN_996]
 Cobra-1
 [JAPAN_997]
@@ -135,8 +116,6 @@ Cobra-2
 Cobra-3
 [JAPAN_999]
 Cobra-4
-
-** E2M2
 [JAPAN_1000]
 TORTUGA
 [JAPAN_1001]
@@ -161,33 +140,22 @@ Cobra-5
 Cobra-6
 [JAPAN_1011]
 Cobra-7
-
-** E2M3
 [JAPAN_1012]
 Smasher I
 [JAPAN_1013]
 Smasher II
-
-** E2M4
 [JAPAN_1014]
 CLAYMORE
-
-** E3M2
 [JAPAN_1015]
 Ashreyssh
 [JAPAN_1016]
 Feeghram 1
 [JAPAN_1017]
 Feeghram 2
-
-** E3M3
 [JAPAN_1018]
 Athena III
-
-** E3M5
 [JAPAN_1019]
 Tsunami
-** anim1
 [JAPAN_1020]
 Sorosuub I
 [JAPAN_1021]
@@ -196,23 +164,16 @@ Sorosuub II
 Sorosuub III
 [JAPAN_1023]
 Sorosuub IV
-** battleship, intentionally duplicate
 [JAPAN_1024]
 Sorosuub IV
-
-** E4M1
 [JAPAN_1025]
 Needle 1
 [JAPAN_1026]
 Needle 2
 [JAPAN_1027]
 Pulverizer
-
-** E4M2
 [JAPAN_1028]
 Vrey'oul'gen
-
-** E4M3
 [JAPAN_1029]
 Khey'stol
 [JAPAN_1030]
@@ -225,8 +186,6 @@ Shroyau I
 Shriyau I
 [JAPAN_1034]
 Shriyau II
-
-** E4M4
 [JAPAN_1035]
 Glyn'then'oln
 [JAPAN_1036]
@@ -255,14 +214,10 @@ Glou'De'thon 2
 Glou'De'thon 3
 [JAPAN_1048]
 Glou'De'thon 4
-
-** E5M3
 [JAPAN_1049]
 Theta
 [JAPAN_1050]
 Eta
-
-** E5M4
 [JAPAN_1051]
 Sna 1
 [JAPAN_1052]
@@ -271,10 +226,7 @@ Sna 2
 Sna 3
 [JAPAN_1054]
 Crayn
-
-** E5M5
 [JAPAN_1055]
 Haegemonia
-** E5M5 traderhelp - .Nx fallback from Russian 1.07
 [JAPAN_1056]
 Lambada
