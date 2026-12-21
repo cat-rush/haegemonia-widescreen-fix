@@ -92,7 +92,7 @@ The build requires [w64devkit](https://github.com/skeeto/w64devkit) with 32-bit 
 .\build.bat          # Produce d3d8.dll and d3d8to9.dll
 ```
 
-The [core](hghook.c) uses D3DCompiler 47 to embed shaders. The [extension interface](nxremaster.h) is public. Nx Remaster is a separate, closed-source expansion, neither included nor required.
+The [core](hghook.c) uses D3DCompiler 47 to embed shaders. The [extension interface](nxremaster.h) is public.
 
 ### Release package
 
