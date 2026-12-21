@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = 'release-1.2'
 SOURCE = ROOT / 'assets' / RELEASE
-MANIFEST_SHA = '4c40b07ec7bea8f67716f72be4d038630cd88ea625302a9b04f4b142f61925a9'
+MANIFEST_SHA = 'badcc63461777ac81329bec4e0a4bd7d063bc412e20b0e58f1971317d3651e33'
 EXTRAS = ('LICENSE.txt', 'MANUAL.txt', 'FONTS-OFL.txt', 'Install.bat',
           'Restore.bat', 'D3D8TO9-LICENSE.txt')
 
@@ -21,8 +21,8 @@ def read(root, name):
 
 
 def members(repack):
-    # Setup installs in manifest order and restores in reverse order. In
-    # particular MISSING.txt must precede the list that references it.
+    # Only shipped files belong in the manifest. Setup generates the local
+    # language list after MISSING.txt and restores them in reverse order.
     manifest = read(SOURCE, 'Files.sha256')
     if sha256(manifest).hexdigest() != MANIFEST_SHA:
         raise ValueError('Unexpected release-1.2 manifest')

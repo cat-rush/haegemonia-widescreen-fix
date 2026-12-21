@@ -15,7 +15,7 @@ Widescreen support for **Haegemonia: Legions of Iron** on Windows (Steam, GOG an
 - **Display:** 27 resolutions from 800×600 to 3840×2400, grouped by aspect ratio (4:3, 16:9 and 16:10). Borderless mode preserves the aspect ratio when the render resolution differs from the desktop resolution. Applied resolutions persist after Alt+F4.
 - **Interface:** Corrected positions for 3D corner panels, hover labels and mouse hitboxes. Planet and moon selection accounts for the widescreen projection. Font metrics scale with the resolution of each font atlas.
 - **Rendering:** Direct3D 8 to Direct3D 9 translation through [d3d8to9](https://github.com/crosire/d3d8to9). The graphics menu includes 2× and 4× MSAA, up to 16× anisotropic filtering, self-shadows, ambient occlusion, ship reflections, planetary atmospheres and bloom.
-- **Starfield and lighting:** A 1024×1024 `Star-Loop.dds` texture and corrected portrait and message window materials address starfield zoom and flashes during messages. Sun, engine and station flares fade with their lens reflections when the light source is obscured.
+- **Starfield and lighting:** A 1024×1024 `Star-Loop.dds` texture and a vertex shader preserve the starfield scale during messages. Sun, engine and station flares fade with their lens reflections when the light source is obscured.
 - **Camera and HUD:** Independent controls for rotation response, mouse sensitivity and starmap label overlap. **F10** saves a JPEG in `Screenshots`. **F11** toggles the HUD while retaining the current camera target.
 - **Stability:** DirectSound error recovery, validation of effect objects during frame updates and a fix for pending save transfers with no recipients in multiplayer lobbies.
 
@@ -27,7 +27,7 @@ Widescreen support for **Haegemonia: Legions of Iron** on Windows (Steam, GOG an
 | GOG | `Hgm.exe` | Windows-1252, 116 restored campaign names |
 | Russian 1.07 | `Hgm.exe` | Windows-1251 |
 
-The Steam and GOG versions share a single `MISSING.txt` table for campaign names. `gametexts.inf` references this table from all nine language lists. The language-specific text files remain intact.
+The Steam and GOG versions share a single `MISSING.txt` table for campaign names. Setup adds a reference to this table to all nine language lists in the installed `gametexts.inf`. The language-specific text files remain intact.
 
 The base Fix retains the original gameplay rules and skirmish limits. The additional AI slots from 1.1 are no longer included.
 

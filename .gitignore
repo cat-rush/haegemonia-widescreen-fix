@@ -72,14 +72,7 @@
 !/assets/release-1.2/Payload/d3d8to9.dll
 !/assets/release-1.2/Payload/hghook.ini
 !/assets/release-1.2/Payload/GFX/Textures/Star-Loop.dds
-!/assets/release-1.2/Payload/GFX/Interface/MainMenu/Haegemonia.png
-!/assets/release-1.2/Payload/GFX/Interface/Messages/message.BMOD
-!/assets/release-1.2/Payload/Shaders/Materials/FaceAlpha.mat
-!/assets/release-1.2/Payload/Shaders/Materials/faceglass.mat
-!/assets/release-1.2/Payload/Shaders/Materials/glassAlpha.mat
-!/assets/release-1.2/Payload/Shaders/Materials/glassframe.mat
 !/assets/release-1.2/Payload/Game_Inf/GameText/MISSING.txt
-!/assets/release-1.2/Payload/Game_Inf/GameText/gametexts.inf
 !/assets/release-1.2/Fonts/1251/fontA.chr
 !/assets/release-1.2/Fonts/1251/fontB.chr
 !/assets/release-1.2/Fonts/1251/fontC.chr

@@ -1,5 +1,7 @@
 Haegemonia: Legions of Iron | Fix 1.2 | Windows Steam, GOG and Russian 1.07
-Installation for the Direct3D build | The text in this README was written by AI.
+Installation for the Direct3D build
+
+> The text in this README was written by AI.
 
 Close the game and launcher before changing files. In Steam choose Manage >
 Browse local files. For GOG or Russian 1.07 open the game installation folder.
@@ -30,10 +32,9 @@ European accents) or Fonts\1251 for Russian 1.07 (English and Cyrillic).
 Both variants go in GFX\Font. It installs the two DLLs, a 1024x1024
 GFX\Textures\Star-Loop.dds and, if missing, hghook.ini.
 
-Setup installs the corrected message window and portrait materials on all
-editions. Steam and GOG also get 116 missing campaign names and the classic
-main-menu logo if Haegemonia.png is missing. Restore removes only the
-unmodified logo added by setup.
+On Steam and GOG, setup restores 116 campaign names by installing MISSING.txt
+and adding its reference to the nine language lists in the game's own
+Game_Inf\GameText\gametexts.inf. Russian 1.07 keeps its original text list.
 
 Setup checks the executable, stock Bink library and original Start.inf.
 It backs up recognized dgVoodoo D3D8/D3D9 wrappers. If it reports an unknown
@@ -56,13 +57,8 @@ Manual installation
    For the package visuals, back up GFX\Font and GFX\Textures\Star-Loop.dds.
    Copy the contents of ONE Fonts subfolder (see above) to GFX\Font, then
    copy Payload\GFX\Textures\Star-Loop.dds into GFX\Textures.
-   Copy Payload\GFX\Interface\MainMenu\Haegemonia.png to GFX\Interface\MainMenu
-   if missing. Skip this PNG on Russian 1.07. Leave Haegemonia.dds in place.
-   Back up the files you replace below. Copy Payload\Shaders\Materials into
-   Shaders\Materials first, then copy Payload\GFX\Interface\Messages\message.BMOD
-   into GFX\Interface\Messages.
-   Steam and GOG only: from Payload\Game_Inf\GameText copy MISSING.txt first,
-   then gametexts.inf into Game_Inf\GameText. The list requires the names file.
+   The Steam and GOG name fix requires Install.bat. Copying MISSING.txt alone
+   does not update the game's text list.
 3. Keep your existing hghook.ini. If absent, the Fix creates it at startup
    when the folder is writable. Edit it with the game closed. Each folder
    has its own INI. The game may share registry settings such as resolution.
@@ -107,9 +103,8 @@ Close the game. Remove the Fix's d3d8.dll and d3d8to9.dll.
 Restore your backed-up graphics wrappers under their original
 names. Keep your saves and personal settings. The original binkw32.dll stays
 in the game directory. Restore the previous fonts and Star-Loop.dds if replaced.
-If you added the classic logo, remove Haegemonia.png.
-Restore message.BMOD before restoring the materials or removing glassframe.mat.
-If you installed the names, restore gametexts.inf BEFORE removing MISSING.txt.
+If an earlier manual installation included the name fix, restore the original
+gametexts.inf BEFORE removing MISSING.txt.
 
 Campaign names: FraktalTMG (115 names), plus the JAPAN_1056 fallback.
 https://github.com/FraktalTMG/haegemonia-string-table-fixes
