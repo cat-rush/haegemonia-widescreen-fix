@@ -8,7 +8,7 @@ Widescreen support for **Haegemonia: Legions of Iron** on Windows (Steam, GOG an
   <img src="screenshots/gameplay.webp" width="100%" alt="Fleet battle near a planet in Haegemonia: Legions of Iron">
 </a>
 
-**[▶ Full video with sound](https://raw.githubusercontent.com/cat-rush/haegemonia-widescreen-fix/main/screenshots/vid.mp4)** · [Screenshots](https://github.com/cat-rush/haegemonia-widescreen-fix/tree/main/screenshots) · [Graphics menu](https://github.com/cat-rush/haegemonia-widescreen-fix/blob/main/screenshots/HG_20261221_040216_142_00.jpg)
+[Screenshots](https://github.com/cat-rush/haegemonia-widescreen-fix/tree/main/screenshots) · [Graphics menu](https://github.com/cat-rush/haegemonia-widescreen-fix/blob/main/screenshots/HG_20261221_040216_142_00.jpg)
 
 ## What's in 1.2
 
