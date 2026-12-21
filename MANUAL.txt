@@ -1,5 +1,7 @@
 Haegemonia: Legions of Iron | Fix 1.2 | Windows Steam, GOG and Russian 1.07
-Installation for the Direct3D build | The text in this README was written by AI.
+Installation for the Direct3D build
+
+> The text in this README was written by AI.
 
 Close the game and launcher before changing files. In Steam choose Manage >
 Browse local files. For GOG or Russian 1.07 open the game installation folder.
