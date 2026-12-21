@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = 'release-1.2'
 SOURCE = ROOT / 'assets' / RELEASE
-MANIFEST_SHA = 'badcc63461777ac81329bec4e0a4bd7d063bc412e20b0e58f1971317d3651e33'
+MANIFEST_SHA = '6b140c33256c706e88d07b7b2ab69687c61e0b2c996ef3cccd9696fce5a4a68e'
 EXTRAS = ('LICENSE.txt', 'MANUAL.txt', 'FONTS-OFL.txt', 'Install.bat',
           'Restore.bat', 'D3D8TO9-LICENSE.txt')
 

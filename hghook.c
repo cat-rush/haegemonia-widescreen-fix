@@ -1,5 +1,5 @@
 // Haegemonia Fix. The internal core build is for logs, not the menu.
-#define HG_BUILD_ID NX_FIX_VERSION "-v335-stable"
+#define HG_BUILD_ID NX_FIX_VERSION "-v336-stable"
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600 /* InitOnceExecuteOnce */
 #endif
@@ -2035,7 +2035,8 @@ static void patch_popup_clamp(void* exe) {
        the +R marker and other text white.
    Our nested batch is skipped by every 4728e shift rule via the
    g_suffix_draw flag. The version text itself is never touched. */
-#define VER_PREFIX "widescreen-fix "
+#define VER_SEPARATOR " | "
+#define VER_PREFIX VER_SEPARATOR "widescreen-fix "
 #define VER_AUTHOR " by .Nx"
 #define FIX_TITLE VER_PREFIX "v" NX_FIX_VERSION
 #define REMASTER_MARK " +R "
@@ -2176,7 +2177,8 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
     float h = mxy - mny;
     float Hf = (float)*(DWORD*)(g_exe + SCREEN_RVA+4);
     float pad = 8.0f * (Hf / 1080.0f);
-    float startx = g_ver_maxx + pad;
+    /* The divider supplies its own leading and trailing space. */
+    float startx = g_ver_maxx;
     float curx = startx, right = startx;
     float y0 = mny;
     const int fix_start = sizeof(VER_PREFIX) - 1;
@@ -4724,7 +4726,7 @@ static DWORD WINAPI worker(LPVOID arg) {
     const NxRemaster *remaster=load_remaster(new_ini);
     menu_label(remaster);
     char label[80];
-    snprintf(label,sizeof(label),"== Menu: %s ==\n",g_menu_suffix);
+    snprintf(label,sizeof(label),"== Menu: %s ==\n",g_menu_suffix + (sizeof(VER_SEPARATOR) - 1));
     log_line(label);
     for (int tries = 0; tries < 600; tries++) {
         if (*g_pScreenW > 0 && *g_pScreenH > 0) {

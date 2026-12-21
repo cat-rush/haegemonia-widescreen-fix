@@ -2,7 +2,7 @@
 param([Parameter(Mandatory=$true)][ValidateSet('Install','Restore')][string]$Action,
       [string]$GameDir)
 $ErrorActionPreference = 'Stop'
-$manifest = 'badcc63461777ac81329bec4e0a4bd7d063bc412e20b0e58f1971317d3651e33'
+$manifest = '6b140c33256c706e88d07b7b2ab69687c61e0b2c996ef3cccd9696fce5a4a68e'
 if (Get-Process -Name Game,Hgm -ErrorAction SilentlyContinue) { throw 'Close the game and launcher first.' }
 if (!$GameDir) { $GameDir = Read-Host 'Game folder (containing Game.exe or Hgm.exe)' }
 $game = (Get-Item -LiteralPath $GameDir.Trim().Trim('"')).FullName

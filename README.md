@@ -33,7 +33,7 @@ The base Fix retains the original gameplay rules and skirmish limits. The additi
 
 ## Installation
 
-[release-1.2.zip](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/download/v1.2/release-1.2.zip) includes `Install.bat` and `Restore.bat`. The installer identifies the edition by the executable’s SHA-256 checksum. The main menu displays `widescreen-fix v1.2 by .Nx` beside the game version. `proj_log.txt` records the exact build ID.
+[release-1.2.zip](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/download/v1.2/release-1.2.zip) includes `Install.bat` and `Restore.bat`. The installer identifies the edition by the executable’s SHA-256 checksum. The main menu separates the game version from the mod credit: `Version v1.09 | widescreen-fix v1.2 by .Nx` (Steam and GOG). `proj_log.txt` records the exact build ID.
 
 [Installation and upgrade instructions](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/v1.2) · [Manual installation and removal](MANUAL.txt)
 

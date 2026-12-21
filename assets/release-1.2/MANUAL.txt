@@ -62,7 +62,9 @@ Manual installation
 3. Keep your existing hghook.ini. If absent, the Fix creates it at startup
    when the folder is writable. Edit it with the game closed. Each folder
    has its own INI. The game may share registry settings such as resolution.
-4. Start the game and check for "widescreen-fix v1.2 by .Nx" on the main menu.
+4. The main menu shows the game version followed by the mod credit:
+   Version v1.09 | widescreen-fix v1.2 by .Nx  (Steam and GOG)
+   Version v1.07 | widescreen-fix v1.2 by .Nx  (Russian 1.07)
    Choose your resolution in Options > Graphics.
 
 Graphics controls
@@ -95,7 +97,7 @@ Logs are saved beside Game.exe or Hgm.exe when the folder is writable.
 proj_log.txt starts fresh at launch. hghook-crash.log keeps crash reports
 across launches and can be empty after normal play.
 
-Look for 1.2-v335-stable in proj_log.txt to check the exact build.
+Look for 1.2-v336-stable in proj_log.txt to check the exact build.
 
 Remove a manual installation
 ----------------------------
