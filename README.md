@@ -25,7 +25,7 @@ Widescreen support for **Haegemonia: Legions of Iron** on Windows (Steam, GOG an
 | --- | --- | --- |
 | Steam | `Game.exe` | Windows-1252, 116 restored campaign names |
 | GOG | `Hgm.exe` | Windows-1252, 116 restored campaign names |
-| Russian 1.07 | `Hgm.exe` | Windows-1251, translated graphics controls, original logo and text tables |
+| Russian 1.07 | `Hgm.exe` | Windows-1251 |
 
 The Steam and GOG versions share a single `MISSING.txt` table for campaign names. `gametexts.inf` references this table from all nine language lists. The language-specific text files remain intact.
 
