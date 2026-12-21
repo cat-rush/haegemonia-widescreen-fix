@@ -24,8 +24,9 @@ SOFTWARE.
 
 ## Scope
 
-The license covers the code, tools and documentation written for this
-project. Game-derived assets (the modded Start.inf, the original game
+The MIT license applies to the public Fix core, its public API, tools and
+documentation. The separately maintained Nx Remaster expansion is excluded.
+Prior releases retain their original license terms. Third-party components
+retain their own licenses. Game-derived assets (the modded Start.inf, the original game
 fonts, screenshots) remain the property of their respective owners and
 are included only for personal use with an owned copy of the game.
-

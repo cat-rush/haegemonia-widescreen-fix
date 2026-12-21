@@ -1,317 +1,42 @@
-// hghook.c - Haegemonia widescreen fix. Menu and startup log share this ID.
-#define HG_BUILD_ID "1.1-v140-stable"
-// v86: flare occlusion FIXED at the root (REA/Ghidra 12.2 diff of the
-//   Steam Game.exe vs the GOG 1.07 Hgm.exe). The game's own flare
-//   occlusion = a soft-buffer pixel test: fill FUN_004a2ee5 projects
-//   each flare to screen + appends {x,y,z,w,color 0xF8F8F8} to
-//   0xC5AC60 / {flag,obj} to 0xC5AC70; the scene renderer
-//   (FUN_0047523a) runs reset FUN_004a3428 + compute FUN_00440226 +
-//   apply FUN_004a32e1: the compute reads the soft buffer (0xC50134)
-//   at the flare's screen pos and sets the flag when the marker color
-//   matches; [obj+0x23d] = flag drives the walker alpha. The STEAM
-//   compute's 32-bit-format path (0x15/0x16 = A8/X8R8G8B8 - the
-//   game's runtime format) is MISSING the compare block: at 0x440525
-//   it computes the pixel pointer + color window and RETs (XOR EDX,EDX;
-//   RET) - the GOG FUN_00440564 has the full compare+flag+marker-erase
-//   block. Flags therefore never set on Steam -> flares never fade ->
-//   shine-through. FIX: 0x440525 is re-targeted to occ_compute_stub
-//   which replays the GOG block against the Steam stack layout and
-//   continues the entry loop at 0x440648. Byte-signature verified,
-//   re-applied every 3s (0x44xxxx is inside the protected 4MB block).
-//   Always enabled on supported Steam builds.
-//   User-verified 2026-12-12: menu + missions, flares + ghost layers
-//   occlude correctly. Full RE story in HANDOFF.md (2026-12-12).
-// v85: the TL-panel fix set merged into the stable line (user-verified
-//   in the v92diag build; all v85..v92 diagnostics removed):
-// - TR strip identification (row_is_tr): the v84 top-band dead-zone is
-//   gated on the TR strip's own span signature (a 523..794 span in the
-//   row's span table). Non-TR kind-2 rows in the top band (the TL alap
-//   column) keep the world-scale mapping - the alap buttons live in the
-//   5..80 span. v89 restores Background hits in the gap between the
-//   left column and the right-anchored info panel (see pick_top_x).
-// - band hold-state: while the mouse button is held over the alap
-//   column the planet row is up and the whole band stays world-scale
-//   (the drag selects planets). Hold state also controls moon-slot
-//   classification.
-// - moon-slot exclusion: the starmap TL planet list's moon miniatures
-//   are static models whose buckets are born when a planet is selected
-//   (during the hold) - the static compensation then kicked in after 5
-//   frames and shifted them one step right until the first hover
-//   re-positioned them (rot >= 3 -> raw). Buckets first seen while the
-//   planet row is up (or within 10s of its close) are marked moon
-//   slots forever and never get the static comp.
-// v84: TR panel clicks left of the visuals - ROOT CAUSE found with the
-//   pick trace. The TR strip's spans cover the whole authored width
-//   (0..5 / 5..80 / 80..523 / 523..794 / 794..800) and the panel
-//   VISUALLY starts at authored ~520 (right-anchored). The v82/v83
-//   threshold crops did nothing because clicks BELOW the threshold
-//   fell through to the world-scale mapping (x = rawx*0.75) which
-//   still lands inside span 0..523 - the whole left band stayed
-//   clickable. The v84 offscreen sentinel also blocked commands to
-//   the Background widget; superseded by v89's span mapping.
-//
-// v83: TR panel pick-zone crop, round 2 (superseded by v84 - reverted).
-// v82: TR panel pick-zone crop (superseded by v84 - reverted).
-// v81: version-suffix character spacing. The suffix advanced each glyph
-//   by du*g_sfactor (the crop-scaled quad width); the game's advance =
-//   full_record_uspan*A + B (A = the advance scale, B = the constant
-//   letter spacing b2e418). The suffix now solves A/B from the version
-//   batch's own V->e and e->r advances and advances with the game's
-//   formula - the spacing matches "Version 1.09" exactly.
-// v80: version-suffix false trigger fix. In-game tooltips/labels inside
-//   the version text's design box (x 630..665, y 565..595) triggered
-//   the suffix draw with foreign first glyphs - the per-frame
-//   sfactor/crop were measured off the wrong glyph and the version
-//   number rendered glitched + stretched at the tooltip's spot. The
-//   capture now also requires the batch's leading glyphs (V e r) to
-//   match the matched font's records.
-// v79: message-close text grace. The game clears [msg+0xe8] a few
-//   frames BEFORE the window's fade-out completes; the v58 message-text
-//   rule gated on the raw flag dropped its extra right-anchor for those
-//   frames, so the message lines jumped left (to the centered position)
-//   while the 3D window was still visible. msg_window_active_grace()
-//   keeps the rule hot for MSG_CLOSE_GRACE_MS after the flag clears
-//   (only the message lines live in the rule's box: design x 590..820,
-//   y 250..570, so the planet-screen texts - nums end at 582 - can
-//   never be caught by the grace).
-// v78: the v58 message-text rule excluded the planet production
-//   numbers. While a message was up, the Num1-4 batches (PlanetInfo.inf
-//   authored x 535..582, y 432..567) passed the x>=520 filter and
-//   jumped +240px right. The lower x bound is now 590: the message
-//   body lines are centered in the authored 548..779 box (right edge
-//   >= 663.5), the "1/2" count is at 657..679, the nums end at <= 582.
-// v77: the v75/v76 flare-fix experiments were REMOVED (cleanup for the
-//   new session). The flare-bug investigation is documented in
-//   HANDOFF.md ("Session 2026-11-26 (v75 flare)" - the real findings
-//   section). No flare code remains here.
-// v74: campaign AI arm - per-mission opt-in for the skirmish-style
-//   controller arm. The campaign battle loader creates every real
-//   empire's AI controller but never arms it (type/aimode) the way
-//   the skirmish launch does, so campaign AIs run story/patrol logic.
-//   Two hooks: FUN_00939090 (type setter, called from the controller
-//   ctor for every controller, ECX = ctrl, [ctrl+0x2c] = empire with
-//   loader-filled fields) forces type 2 when the empire's
-//   MaxShip/Spy/Special fields match 8/1/5 (the e3m3 Kariaks marker -
-//   set by level.inf edits, unique per mission); FUN_00938fc8 (aimode
-//   setter, called by script AISetMode) then forces aimode 3 and
-//   clears the story fields, so the free AI runs. Mission-specific:
-//   only empires whose loader-written combo matches are touched.
-//   LESSONS: 0x6637e4 (inside FUN_0066154e) is inside the DRM block
-//   (base 0x663000, 4MB) - never patch there (startup crash). The
-//   config-key marker idea failed too: FUN_0093270f (key registration)
-//   is vtable-only referenced and never ran in campaign, so [AISettings]
-//   keys like JumpNodeSignallerNr are not read in campaign at all.
-// v73: mission scripts fixed (game data, not code):
-//   * the scpeditor's packer NEVER wrote the zlib ADLER32 trailer;
-//     the game's zlib inflate rejected every packed file the editor
-//     produced ("ZLib Error"). The mod's own randomevents/
-//     heroorganizer.scp (installed 19.10) was such a file - Ep5m5.scp
-//     includes it, the include failed, and the whole mission tree
-//     died (no timer, no dialogues, no task tracking - the user's
-//     e5m5 bug). Re-packed with a valid adler32 (both editors now
-//     write it - see scpeditor).
-//   * the user's e5m5 timer edit (counterE5M5.scp, 2:30) was fine
-//     format-wise, but the game's engine VALIDATES the mission timer
-//     total: hours=2 + minutes=30 (150 min) makes the script runtime
-//     die silently at init (no timer HUD + no triggers). 149 min
-//     (2:29) is the accepted maximum; the shipped file uses 2:29.
-// v72: SoundFix - DSERR_INVALIDCALL from SetNotificationPositions
-// (caller=0x189E59, the channel-restart setup) no longer disables
-// the sound: on the modern dsound emulation that call can fail for a
-// freshly recreated buffer after a device glitch even though the
-// buffer is playable (the streaming fill polls GetCurrentPosition,
-// notifications are not required). Only this hr at this site is
-// ignored; everything else keeps the v69 fallback.
-// v71: EffectGuard - the random access-violation crash (0x4357DA,
-// inside the game's DRM-protected 4MB block; also seen pre-v69 at
-// 0x65F18E) is a stale-pointer bug in the game's per-frame
-// effect/event pump: FUN_005cac5a walks the global element list
-// (0xC68314) and calls obj->vtbl+0xEC for each element; that method
-// (protected code, cannot be patched) dereferences obj's internal
-// event array [obj+0x34] (6 x 0x30-byte records of 8-byte entries).
-// The crash: [obj+0x34] == 1 (freed/never-allocated array) while the
-// object is still registered - EAX=1, the protected method reads
-// [1+idx*8+4] and dies. Guard: the vtable call at 0x5CACD8 is
-// re-targeted to a stub that validates obj + [obj+0x34] + the entry
-// count [obj+0x14]; broken objects are skipped (return 0, logged
-// once) and the game keeps running. Vanilla bug, not mod-related.
-// v70: SoundFix follow-up - the runtime error that used to cut the
-// sound was E_HANDLE (0x80070006) from the channel TEARDOWN path
-// (FUN_0057da88: Stop on a buffer that already died, logged as
-// caller=0x17DAF3). On old Windows that call succeeded; on modern
-// Windows the WASAPI-backed dsound emulation returns E_HANDLE there,
-// and vanilla treated it as fatal ("Sound System Error" - the user's
-// random crash). The teardown/pause sites (0x57DAF3/0x57DB27/0x57DC31)
-// now IGNORE the error (logged rate-limited) and the sound keeps
-// running - the channel is being torn down anyway, so there is
-// nothing to recover. All other error sites keep the v69 fallback
-// (log + sound-disabled, no exit).
-// v69: SoundFix - the "Sound System Error" crash is gone. The game's
-// DirectSound error handler FUN_00581d27 takes a fatal flag; every
-// call site passes 1 except the sound-server init's own create-fail
-// path (0x589134, arg 0), so any DirectSound failure in the init's
-// later steps (SetCooperativeLevel/CreateSoundBuffer/GetCaps) or at
-// runtime (buffer-lost, device change...) shows the "Sound System
-// Error" MessageBox and then exits via FUN_00582dcd. Now:
-// - the 4 fatal init call sites (0x58917E/0x589239/0x589275/0x5892C7)
-//   run the vanilla handler when hr >= 0, and when hr < 0 set the
-//   game's own sound-disabled flag (DAT_00c66fa0, the same flag the
-//   game's create-fail path sets) and jump to the init epilogue
-//   (0x5892D7) - startup failures degrade to the game's supported
-//   "NoSound" mode instead of exiting,
-// - the CONTROLUNAVAIL retry tail (0x58921B, 12 bytes) had no error
-//   check at all (a failed retry left the primary buffer NULL and
-//   crashed on the next GetCaps); it now checks and bails the same
-//   way,
-// - the fatal handler call inside FUN_00581d27 (0x582D3F) now logs
-//   the DirectSound message to proj_log.txt, sets the sound-disabled
-//   flag and RETURNS - runtime errors stop the audio but never kill
-//   the game (every sound-engine entry checks the flag).
-// Gated by hghook.ini [SoundFix] SoundErrorFallbackEnabled=1.
-// v68: screens opened WHILE a message is up no longer get the message
-// view shift. The fix-20 scene classification shifted ANY default-
-// camera scene first seen with a message active - a screen
-// (empire/planet/research) opened during a message was misclassified
-// as the message scene and its 3D frame got +240px. Now only the
-// FIRST default-camera scene ever seen with a message up (the message
-// window's own scene - it renders the instant a message opens, before
-// any screen can) is shifted; later registrations while a message is
-// active are screens and stay st=1 (never shifted). User-verified.
-// v67: the message window's Accept/Decline CLICKABLE AREAS. The message
-// screen's own strip ([[msg+8]+0x38]) holds the button rows: the Ok row
-// is a single span (kind 3, right-anchored, worked) but the
-// Accept/Decline row is MULTI-span -> fell into kind 0 (centered
-// mapping) -> clicks landed at the un-shifted authored positions while
-// the visuals are right-anchored (user: clicking the Accept visual
-// triggered Decline). Fix: the strip IDENTITY overrides the kind - all
-// rows of the message strip map right-anchored (rawx >= 816.67 ->
-// x = rawx-266.67, else dead). User-verified.
-// v66: the BR panel's BACK ARROW (gfx/interface/screenselect/back.bmod)
-// is its own mesh with the panel's ORIGINAL authored OBST x (186.3332).
-// The panel's file patch (186.33 -> 331.67) never touched it, so the
-// arrow rendered ~240px left of the panel on the planet/empire/research
-// screens (user-reported; the click area was already fine). The same
-// +145.34 patch got the arrow culled by the game (invisible), and a
-// device-copy matrix shift did not move its draw at all (the screen
-// scene positions its models from the loaded OBST, not the device
-// matrix), so the fix is an in-buffer OBST patch +72.0 authored units
-// (user-calibrated 2026-10-19). User-verified on all three screens.
-// v65: 3D-world mouse ROTATION made crisp (user-verified). The vanilla
-// mouse-camera handler (FUN_0078fb7e) accumulates the drag distance into
-// the camera pitch/rotate TARGETS each frame and the camera animator
-// (FUN_0065b0e2) eases the angles toward the targets - that easing is
-// the vanilla "too smooth" (floaty/gliding) feel. Two parts:
-// - RotationBoost: the handler's two setter call sites (0x790052 ->
-//   FUN_0065e00c pitch, 0x7900BA -> FUN_0065de73 rotate) are wrapped
-//   (E8 kept, rel32 -> stub) and the speed argument (50.0) is
-//   multiplied by RotationBoost - the animator approaches that much
-//   faster. Target accumulation, clamping and flags stay vanilla.
-// - RotationSens: applied at the handler ENTRY (0x78FB7E, prologue
-//   55 8B EC 81 EC 8C 00 00 00): the mouse driver position is scaled
-//   toward the battle's stored anchor (+0x90/+0x94) with rounding, so
-//   the handler's own dx/dy computation sees RotationSens-scaled
-//   deltas. The game's drag-rotate is self-referential (its per-frame
-//   delta re-reads the camera's stored target), so scaling the target
-//   itself decays the rotation geometrically - the deltas must be
-//   scaled at the source. Zoom mode (battle+0x7647c != 0) is skipped.
-// [QoL] RotationSmoothEnabled=1 / RotationBoost=3.2 / RotationSens=0.025.
-// RotationSmoothEnabled=0 disables both camera patches.
-// v64: the portrait message window's BUTTONS (span 546..789, the
-// Messages.inf layout) now pick right-anchored: rawx >= 816.67 maps
-// x = rawx - 266.67 (the v58 +240px visual move), the old centered
-// place (x ~1230..1660 px) is dead. User-verified.
-// v63: the CLICKABLE AREAS re-done screen by screen. The strip picker
-// (FUN_00551ca5, both call sites) now maps the pick x per the row's
-// span signature: menu strips keep the centering shift, full-width
-// starmap rows get the full-16:9 scale (800/designW), the TR top bar
-// maps right-anchored into its user-calibrated zone (right edge 800;
-// v89 keeps Background active to its left), the BR screenselect into
-// its zone (1720..1920 x
-// 1014..1080 px, via the v62 draw shift). The v24.81 whole-line
-// expansion is removed. All user-verified 2026-10-17.
-// v62: the BR panel (screenselect) is anchored to the true 16:9 right
-// edge at DRAW time. Reverse-engineered: the panel sets its OWN
-// type-0x100 screen-model transform each frame (m[12] = the OBST
-// design x = the file-patch value, m[13]=0, m[14]=the OBST z
-// -104..-154); the game CULLS the panel when m[12] crosses ~333.33
-// (the 4:3 design box - that was the v60 "4:3 box crop"). Fix: the
-// file patch stays at 331.67 (the cull never fires) and the matrix
-// passed to the device gets m[12] += BR_PANEL_SHIFT (218.05, user-
-// verified) on a COPY - the game's matrix memory is untouched. The
-// FX stripe was already correct. Also: the BL panel "Max" capacity
-// labels (owners 0x77FB2D/0x77FB87/0x77FBE1) get +10 physical px
-// right (user-verified). v61 diagnostics (SetViewport/SetRect/
-// DrawPrimitive traps) proved no D3D clip exists in-game - the
-// "crop" was this game-side cull.
-// v60: the rotating ship display (bottom-left, always in-game) is
-// left-anchored via its scene container: the ship-panel scene's view x
-// shifts (rotating models = the ships), the scene's STATIC models (the
-// corner buttons) get the opposite compensation on a matrix copy, and
-// the v30 BL ship-list name/icon shifts are removed (they follow the
-// projection). TL alap + BL nagy buttons re-calibrated ~25px left.
-// All fixes from v59 unchanged.
-// v59: the AI-players-0-7 side project (AI_PLAYERS.md, milestone v3) is
-// merged in as the [QoL] section (gated by hghook.ini [QoL]
-// AIPlayersExtensionEnabled=1). All AI research diagnostics removed - only the
-// user-verified behavior patches + minimal install log lines remain.
-// Previous (v58): portrait message window right-anchored. v57: MP screen +
-// option popups + EditField caret + map-label border guard.
-// v41 stable (starmap labels un-confined + [MapLabels] OverlappingLabels)
-// plus the popup/MP session (v43-v57, all user-verified):
-// - MP setup screen: player-row frames + separators (owner 0x7ce33c..
-//   0x7cef09), the 1px left border (caller 0x71A9E0..0x71AAA9 + the
-//   MP fn in the chain, map fn excluded), empire/team icons + map-
-//   settings icons (do_icon).
-// - Option dropdown popups centered at the OBJECT level: the clamp
-//   call site 0x525F18 in the renderer FUN_00525e9e is wrapped; the
-//   object's x gets +g_pick_shift once per open, classified by
-//   mouse - x > 100 (the popup opens at the authored combo position
-//   while the click is at the centered position). All 3 elements
-//   (background quad, corner frames, row texts) draw from the
-//   object's +0x88/+0x8c so they move together - no per-element draw
-//   rules. The popup rows (owner 0x52A188/0x52A1FD) never get the
-//   general text shift; other widget texts (planet rows, MP value
-//   texts) DO - the general +g_shift lands them on the shifted box.
-//   Horizontal clamp removed per the user (implemented in the helper
-//   with designW; b31a54 stays 790 - patching it past ~1000 breaks
-//   an unknown runtime reader of the general text layout). The y
-//   clamp replicates the game's own (b31a50).
-// - EditField text-entry caret (chat box + player name field):
-//   drawn as a "|" glyph via the non-queue text renderer
-//   FUN_00437bb4 from FUN_005074c9 - shifted by owner + the single-
-//   glyph batch signature.
-// - MP 1px left border chain check: FUN_00711e94 also draws the map
-//   name-plate borders (world space) - the rule requires the MP fn
-//   (0x7CE33C..0x7CEF09) in the chain and excludes the map fn
-//   (0x780FA1..0x787958).
-// All diagnostics removed for the stable build.
-
-
-
-
-
-
+// Haegemonia Fix. The internal core build is for logs, not the menu.
+#define HG_BUILD_ID NX_FIX_VERSION "-v335-stable"
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600 /* InitOnceExecuteOnce */
+#endif
 #include <windows.h>
 #include <d3d8.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include "postfx.h"
+#include "nxremaster.h"
 
 /* v62: BR panel draw-time compensation, design units (see my_SetTransform).
    Final user-verified value: 218.05 (the box-edge -> 16:9-edge move). */
 #define BR_PANEL_SHIFT 218.05f
+/* Screens artwork inset at 1080p: right 26 wide / 14 at 4:3, bottom 23. Match the other
+   corners' five design units, including the atlas's transparent padding. */
+#define HUD_MARGIN 5.f
+#define BR_DX_169 (26.f-HUD_MARGIN*1.8f)
+#define BR_DX_43 (14.f-HUD_MARGIN*1.8f)
+#define BR_DY (23.f-HUD_MARGIN*1.8f)
+#define BR_PX_PER_UNIT (1.3589f*960.f/400.f)
+/* Back has its own atlas and screen camera. Measured gaps at 1080p. */
+#define BACK_DX (17.f-HUD_MARGIN*1.8f)
+#define BACK_DY (16.f-HUD_MARGIN*1.8f)
 
-typedef void* (WINAPI *tDirect3DCreate8)(UINT);
 typedef HRESULT (WINAPI *tCreateDevice)(void* d3d8, UINT adapter, int devType,
     HWND focus, DWORD behavior, void* params, void** outdev);
 typedef HRESULT (WINAPI *tSetTransform)(void* dev, int type, const float* m);
 typedef HRESULT (WINAPI *tGetViewport)(void* dev, DWORD* vp);
 
-static tDirect3DCreate8 g_real_D3DC8 = 0;
 static tCreateDevice g_real_CreateDevice = 0;
 static tSetTransform g_real_SetTransform = 0;
 static tGetViewport g_real_GetViewport = 0;
 static CRITICAL_SECTION g_log_cs;
+static char g_log_path[MAX_PATH];
 static int g_log_ok = 0;
 
 /* ---- v60 ship-container fix: state ---- */
@@ -330,9 +55,8 @@ __attribute__((used)) static int g_shipseen[64];
    get NEW bucket positions on every planet selection (during the hold) -
    the static compensation then kicked in after 5 frames and shifted
    them one step right. Buckets first seen while the planet row is up
-   are marked moon slots forever and never get the static comp. The
-   planets + corner buttons pre-date the row (created at scene init) and
-   keep the comp. */
+   are marked moon slots forever and never get the static comp. Newly
+   visible system backgrounds are handled separately by alap_row. */
 __attribute__((used)) static int g_shipmoon[64];
 __attribute__((used)) static DWORD g_shiplastm[64];
 __attribute__((used)) static int g_shipkeys_n = 0;
@@ -341,24 +65,46 @@ static float g_shift;
 static int msg_window_active(void);
 static DWORD msg_strip_get(void);
 
-#include "stubs.inc"
-
-void* WINAPI my_Direct3DCreate8(UINT sdkver);
-static HRESULT (WINAPI *g_real_GetAdapterModeCount)(void*, UINT) = 0;
+static INIT_ONCE early_once=INIT_ONCE_STATIC_INIT;
+static BOOL CALLBACK early_start(PINIT_ONCE once,PVOID param,PVOID *context);
+static int new_ini;
+static UINT (WINAPI *g_real_GetAdapterModeCount)(void*, UINT) = 0;
 static HRESULT (WINAPI *g_real_EnumAdapterModes)(void*, UINT, UINT, void*) = 0;
-static HRESULT WINAPI my_GetAdapterModeCount(void* d3d8, UINT adapter);
+static UINT WINAPI my_GetAdapterModeCount(void* d3d8, UINT adapter);
 static HRESULT WINAPI my_EnumAdapterModes(void* d3d8, UINT adapter, UINT mode, void* out);
 
 static void log_line(const char* s) {
     if (!g_log_ok) return;
     EnterCriticalSection(&g_log_cs);
-    FILE* f = fopen("C:\\Users\\Nova\\haegemonia-mod\\proj_log.txt", "a");
+    FILE* f = fopen(g_log_path, "a");
     if (f) { fputs(s, f); fclose(f); }
     LeaveCriticalSection(&g_log_cs);
 }
 
+#include "hook_common.inc"
+
+/* Select once before installing any callbacks. There is no uniform slide
+   between the Steam/GOG layout and Russian 1.07. Keep paired coordinates
+   in the same units, and base data accesses on the supplied image. */
+static int g_ru107;
+#define HG(loi,ru) (g_ru107 ? (ru) : (loi))
+#define SCREEN_RVA HG(0x85127c,0x83a97c)
+#define DESIGN_RVA HG(0x80a790,0x7f4790)
+#define TEXT_RVA   HG(0x865d10,0x84f410)
+#define HUD_RVA    HG(0x868274,0x851960)
+#define MSG_RVA    HG(0x86818c,0x851878)
+#define MOUSE_RVA  HG(0x868030,0x851720)
+#define DRAW_PLAIN HG(0x4471f6,0x447529)
+#define DRAW_INDEXED HG(0x44728e,0x4475c9)
+
+static int calls_target(const BYTE *p,DWORD target) {
+    DWORD rel;
+    memcpy(&rel,p+1,4);
+    return *p==0xe8 && (DWORD)(p+5)+rel==target;
+}
+
 /* v85: band hold-state (kept from the diag line): g_band_hold +
-   g_row_ticks gate BOTH the pick mapping (pick_expand_a/b) and the
+   g_row_ticks gate BOTH the pick mapping (pick_expand_a) and the
    moon-slot marking in my_SetTransform. g_row_ticks = GetTickCount()
    + 10000 on every transition - the 10s grace keeps the moon
    miniatures classified correctly while the moon hover happens after
@@ -367,10 +113,84 @@ __attribute__((used)) static int g_band_hold;
 __attribute__((used)) static DWORD g_row_ticks;
 static void band_hold_update(float rawx);
 
+static float left_frame_shift(float wide);
+static float bl_z_delta(void);
+
+/* Horizontal extension in 600-high design space, relative to the 16:9
+   calibration. The HUD projection keeps its vertical field of view. */
+static float hud_extension(void) {
+    return g_pick_shift*(3.f/400.f);
+}
+
+/* Keep the engine's visibility tests on the stock 4:3 positions. The
+   wide reference positions belong only in the device's WORLD copy. */
+#define SCREEN_X 186.3332f
+#define BACK_PIVOT (SCREEN_X+BACK_DX/BR_PX_PER_UNIT)
+#define BACK_Z (-154.29404f-BACK_DY/BR_PX_PER_UNIT)
+#define NAGY_X 91.05f
+
+/* Steam 0x788788 hides each left panel by sliding it to X offset
+   -250-index. Keep the native motion relative to the corrected edge.
+   A system's index can differ from its compacted display row. */
+static int left_panel_x(float x,float origin,int count) {
+    return x<=origin+.1f && x>=origin-250.f-(count-1)-.1f;
+}
+
+/* Steam 0x7A03B4 sets the settled Alap2%d / SelectedAlap origin to
+   (-890,1400,700-98*row) at scale 4.3. Include the original OBST pivot
+   and local scale in the match. No mouse timing, slot history or selection
+   state: a newly discovered row can first appear while the mouse is down. */
+static int alap_row(const float *m) {
+    float x=-890.f+7.274771f*4.3f;
+    if (!left_panel_x(m[12],x,12) || fabsf(m[13]-1400.f)>.1f ||
+        fabsf(fabsf(m[0])-1.019915f)>.002f || fabsf(m[5])>.002f) return -1;
+    float first=700.f-.02907851f*4.3f;
+    int row=(int)((first-m[14])/98.f+.5f);
+    return row>=0 && row<12 && fabsf(m[14]-(first-98.f*row))<.1f ? row : -1;
+}
+
+/* Ship_01..03 and their selection frame use the large Alap mesh at
+   scale 4. Match the observed panel origins before the rotation buckets:
+   hover, a held mouse button or a full bucket array must not move them. */
+static int nagy_row(const float *m) {
+    if (!left_panel_x(m[12],-895.f+.002476811f*4,3) || fabsf(m[13]-1400.f)>.1f ||
+        fabsf(fabsf(m[0])-1.41844f)>.002f || fabsf(m[5])>.002f) return -1;
+    float first=-400.f-.02907851f*4;
+    int row=(int)((first-m[14])/135.f+.5f);
+    return row>=0 && row<3 && fabsf(m[14]-(first-135.f*row))<.1f ? row : -1;
+}
+
+static float corner_compensation(float depth) {
+    return hud_extension()*240.f*(depth+400.f)/(1.3589f*960.f);
+}
+
+/* Options.BMOD submits loadfield and gfxfield at the same pivot, even
+   when closed. One rests at 1% or a residual animation scale. Each
+   panel's previous sibling is the other draw (possibly last frame).
+   Keep both moving panels during the handoff and always keep full size. */
+static int inactive_options_panel(const float *m) {
+    static DWORD scene;
+    static int open;
+    if (fabsf(m[12]-23.02377f)>.001f || fabsf(m[13]+42.56520f)>.001f ||
+        fabsf(m[14]-50.36983f)>.001f) return 0;
+    float scale=m[0]/.901432f;
+    if (!(scale>0.f && scale<1.001f) || fabsf(m[6]-scale*1.595324f)>.0001f ||
+        fabsf(m[5])>.0001f || fabsf(m[10])>.0001f) return 0;
+    int other_open=open && scene==g_last_scene;
+    scene=g_last_scene;
+    open=scale>=.999f;
+    return !open && (scale<=.0101f || other_open);
+}
+
 static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
     HRESULT hr;
     float m2[16];
     int corrected = 0;
+    if (type==D3DTS_WORLD && m && inactive_options_panel(m)) {
+        memcpy(m2,m,sizeof(m2));
+        m2[12]=100000.f;
+        return g_real_SetTransform(dev,type,m2);
+    }
     /* v60: ship-container fix (the verified scheme):
        - the ship-panel SCENE's view shifts left (moves the rotating
          ships + TL display + everything in the scene),
@@ -379,31 +199,47 @@ static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
        - rotating models (bucket change-count >= 3) are the ships:
          never compensated, and their scene = g_ship_scene.
        The game's matrix memory is never mutated (m2 copy only). */
-    /* v62: BR panel screen-model compensation.
-       The screenselect panel sets its OWN type-0x100 transform each
-       frame: m[12] = the OBST design x (= the file-patch value, 331.67),
-       m[13] = 0, m[14] = the OBST z (-104..-154). The game CULLS the
-       panel when m[12] exceeds ~333.33 (the 4:3 design box) - the file
-       patch alone can never reach the 16:9 edge (331.67 is already at
-       the cull limit). Fix: keep the file value at 331.67 (the game's
-       cull never fires) and pass a shifted COPY to the device (the
-       game's matrix memory is untouched - same trick as the corner
-       buttons). BR_PANEL_SHIFT = 64.6 design units = the remaining
-       box-edge -> 16:9-edge distance (calibrated 2026-10-17). */
-    if (type == 0x100 && g_shift > 1.0f && m && !IsBadReadPtr(m, 64) &&
-        g_ship_scene && g_last_scene == g_ship_scene &&
+    /* Before v278, loading the 16:9 pivots could lose the panels before
+       SetTransform on a cold 4:3 mission. Back uses its own camera. */
+    if (type==0x100 && m && fabsf(m[12]-BACK_PIVOT)<.01f && fabsf(m[13])<.01f &&
+        fabsf(m[14]-BACK_Z)<.01f) {
+        memcpy(m2,m,sizeof(m2));
+        m2[12]+=72.f+(hud_extension()-1.f)*240.f/BR_PX_PER_UNIT;
+        return g_real_SetTransform(dev,type,m2);
+    }
+    if (type == 0x100 && m && !IsBadReadPtr(m, 64) &&
+        g_ship_scene && g_last_scene==g_ship_scene &&
         m[13] > -0.01f && m[13] < 0.01f &&
         m[14] > -250.0f && m[14] < -90.0f &&
         m[12] > -300.0f && m[12] < 400.0f) {
         memcpy(m2, m, sizeof(m2));
-        m2[12] += BR_PANEL_SHIFT;
+        m2[12]+=BR_PANEL_SHIFT*hud_extension();
+        if (fabsf(m[12]-SCREEN_X)<.05f) {
+            m2[12]+=(331.67f-SCREEN_X)*hud_extension();
+            if (m[14]>-155.f && m[14]<-104.f) {
+                float dx=BR_DX_43+(BR_DX_169-BR_DX_43)*hud_extension();
+                m2[12]+=dx/BR_PX_PER_UNIT;
+                m2[14]-=BR_DY/BR_PX_PER_UNIT;
+            }
+        }
         m = m2;
     }
-    else if (type == 0x100 && g_shift > 1.0f && m && !IsBadReadPtr(m, 64) &&
+    else if (type == 0x100 && m && !IsBadReadPtr(m, 64) &&
         m[12] > -1300.0f && m[12] < -100.0f &&
         m[13] > 1100.0f && m[13] < 1450.0f &&
-        m[14] > -800.0f && m[14] < 800.0f &&
-        m[0] < 3.0f && m[0] > -3.0f && m[5] < 3.0f && m[5] > -3.0f) {
+         m[14] > -800.0f && m[14] < 800.0f &&
+         m[0] < 3.0f && m[0] > -3.0f && m[5] < 3.0f && m[5] > -3.0f) {
+        int small=alap_row(m)>=0;
+        if (small || nagy_row(m)>=0) {
+            memcpy(m2,m,sizeof(m2));
+            m2[12]-=left_frame_shift(small ? 4.3f*84.78f : 4.f*NAGY_X);
+            if (small) m2[14]-=4.3f*bl_z_delta();
+            m2[12]+=corner_compensation(m[13]);
+            /* Before the rotating models identify this scene, its camera
+               hasn't yet applied the ship container's translation. */
+            if (!g_ship_scene || g_last_scene!=g_ship_scene) m2[12]-=corner_compensation(1195.f);
+            return g_real_SetTransform(dev,type,m2);
+        }
         shipkey_t k;
         k.k1 = (DWORD)(m[12] / 32.0f);
         k.k2 = (DWORD)(m[13] / 32.0f);
@@ -443,10 +279,8 @@ static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
                    v92: moon slots (buckets born during the row phase)
                    are excluded - they follow the shifted view like the
                    ships. */
-                float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
-                float units = g_shift * (m[13] + 400.0f) / (1.3589f * Wf * 0.5f);
                 memcpy(m2, m, sizeof(m2));
-                m2[12] += units;
+                m2[12] += corner_compensation(m[13]);
                 m = m2;
             }
         }
@@ -471,23 +305,43 @@ static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
     return hr;
 }
 
-/* Backgrnd_01..13/backgroundsphere.BMOD, highest detail FSEC ranges.
+/* Numbered and original backgroundsphere.BMOD, highest detail FSEC ranges.
    Keep both UV sets explicit across portrait shader / fixed-function
    transitions. starfield.mat uses texture factor and texture alpha, no
    vertex lighting. Only the vertex path changes, for one draw at a time. */
 static DWORD g_star_vs;
+static char g_cfg_path[MAX_PATH];
+static volatile LONG layout_on_device;
+static int device_layout(const D3DPRESENT_PARAMETERS *params);
+#include "pacing.inc"
+#include "borderless.inc"
 static HRESULT (WINAPI *g_real_DIP)(IDirect3DDevice8*, D3DPRIMITIVETYPE,
                                     UINT, UINT, UINT, UINT);
+#include "postfx8.inc"
+static HRESULT (WINAPI *g_real_tss)(IDirect3DDevice8*, DWORD, D3DTEXTURESTAGESTATETYPE, DWORD);
 
-static int star_subset(UINT min, UINT vertices, UINT start, UINT triangles) {
-    if (start == 0) return min == 0 && vertices == 157 && triangles == 90;
-    if (triangles != 40) return 0;
+/* Reflection slots are D/C/B/A. The original Backgroundsphere used in
+   Yarbo has six faces, three sharing D, with gaps between index ranges. */
+static int star_tile(UINT min, UINT vertices, UINT start, UINT triangles) {
+    if (triangles==72) {
+        switch (start) {
+        case 0:    return min==0  && vertices==289 ? 0 : -1;
+        case 678:  return min==7  && vertices==286 ? 0 : -1;
+        case 1344: return min==1  && vertices==281 ? 0 : -1;
+        case 2043: return min==2  && vertices==292 ? 1 : -1;
+        case 2739: return min==6  && vertices==284 ? 2 : -1;
+        case 3414: return min==12 && vertices==268 ? 3 : -1;
+        default: return -1;
+        }
+    }
+    if (!start) return min==0 && vertices==157 && triangles==90 ? 0 : -1;
+    if (triangles!=40) return -1;
     /* Backgrnd_12 has different bounds for the last three sections. */
     switch (start) {
-    case 270: return (min == 5 && vertices == 116) || (min == 1 && vertices == 122);
-    case 390: return (min == 1 || min == 2) && vertices == 130;
-    case 510: return (min == 3 && vertices == 119) || (min == 5 && vertices == 112);
-    default: return 0;
+    case 270: return (min==5 && vertices==116) || (min==1 && vertices==122) ? 1 : -1;
+    case 390: return (min==1 || min==2) && vertices==130 ? 2 : -1;
+    case 510: return (min==3 && vertices==119) || (min==5 && vertices==112) ? 3 : -1;
+    default: return -1;
     }
 }
 
@@ -501,21 +355,136 @@ static void star_multiply(D3DMATRIX* out, const D3DMATRIX* a, const D3DMATRIX* b
     }
 }
 
-#include "cloud8.inc"
+/* Material 1 in the four installed Planet meshes. See research/planet_materials.py. */
+static int atmosphere_section(UINT min, UINT vertices, UINT start, UINT triangles) {
+    if (vertices > 944 || vertices < 49 || min > 9 || triangles > 1680) return 0;
+    static const WORD sections[][4] = {
+        {0,944,0,1680}, {0,943,5040,1678}, {0,936,10074,1664}, {0,886,15066,1564},
+        {0,825,19758,1442}, {0,649,24084,1096}, {0,457,27372,716}, {2,323,29520,458},
+        {2,229,30894,276}, {2,176,31722,172}, {2,143,32238,110}, {2,126,32568,80},
+        {2,110,32808,48}, {2,103,32952,34}, {4,99,33054,26}, {1,93,33132,16}, {1,90,33180,10},
+        {0,939,5040,1670}, {0,889,10050,1570}, {0,819,14760,1432}, {0,641,19056,1078},
+        {0,457,22290,716}, {0,312,24438,432}, {4,234,25734,282}, {4,186,26580,190},
+        {9,139,27150,100}, {9,123,27450,70}, {5,113,27660,52}, {5,103,27816,34},
+        {1,98,27918,26}, {1,97,27996,24}, {1,49,28068,10}
+    };
+    unsigned i;
+    for (i=0; i<ARRAYSIZE(sections); ++i) {
+        const WORD *s = sections[i];
+        if (s[1] == vertices && s[2] == start && s[0] == min && s[3] == triangles) break;
+    }
+    return i != ARRAYSIZE(sections);
+}
 
-static HRESULT WINAPI star_draw(IDirect3DDevice8* dev, D3DPRIMITIVETYPE type,
-        UINT min, UINT vertices, UINT start, UINT triangles) {
+static int surface_filter_begin(IDirect3DDevice8 *dev,FilterState *saved) {
+    if (!af_level || dev!=g_d3d8dev || !fx_ready || !fx_scene || fx_star!=fx_scene ||
+        fx_scene==g_ship_scene || fx_done) return 0;
+    unsigned stages=fx9_filter_begin((IUnknown*)dev,af_level,saved,log_line);
+    if (!stages) return 0;
+    FX_RECORD(++af_draws; af_stages+=stages);
+    reflection.paint_af=(saved->mask&1) ? af_level : 0;
+    return 1;
+}
+
+static void surface_filter_end(FilterState *saved) {
+    reflection.paint_af=0;
+    if (!fx9_filter_end(saved)) {
+        af_level=0;
+        log_line("FX AF restore failed; using native filters until reset\n");
+    }
+}
+
+#include "atmosphere8.inc"
+#include "reflections8.inc"
+#include "corvette8.inc"
+#include "glass8.inc"
+
+static int sky_material(IDirect3DDevice8 *dev) {
+    DWORD v;
+#define SKY_TSS(stage,key,expected) (SUCCEEDED(IDirect3DDevice8_GetTextureStageState(dev,stage,D3DTSS_##key,&v)) && v==(expected))
+    return SKY_TSS(0,COLOROP,D3DTOP_MODULATE) && SKY_TSS(0,COLORARG1,D3DTA_TEXTURE) &&
+           SKY_TSS(0,COLORARG2,D3DTA_TFACTOR) && SKY_TSS(0,ALPHAOP,D3DTOP_SELECTARG1) &&
+           SKY_TSS(0,ALPHAARG1,D3DTA_TEXTURE) && SKY_TSS(1,COLORARG1,D3DTA_CURRENT) &&
+           SKY_TSS(1,COLORARG2,D3DTA_TEXTURE) && SKY_TSS(2,COLOROP,D3DTOP_DISABLE);
+#undef SKY_TSS
+}
+
+/* Keep the PNG fingerprint result on the texture, never a raw pointer
+   across frames. A new upload gets its own check. */
+static int panel_texture(IDirect3DDevice8 *dev) {
+    static const GUID key={0x51dc317e,0xee10,0x47e8,{0xb9,0x21,0xef,0x43,0x25,0xfd,0x31,0x62}};
+    DWORD fvf;
+    if (FAILED(IDirect3DDevice8_GetVertexShader(dev,&fvf)) || fvf!=0x112) return 0;
+    IDirect3DBaseTexture8 *base=NULL;
+    if (FAILED(IDirect3DDevice8_GetTexture(dev,0,&base)) || !base) return 0;
+    IDirect3DTexture8 *tex=(IDirect3DTexture8*)base;
+    D3DSURFACE_DESC desc;
+    int id=0;
+    if (IDirect3DBaseTexture8_GetType(base)!=D3DRTYPE_TEXTURE ||
+        FAILED(IDirect3DTexture8_GetLevelDesc(tex,0,&desc)) || desc.Format!=D3DFMT_A8R8G8B8 ||
+        desc.Width!=desc.Height || desc.Pool!=D3DPOOL_MANAGED) goto done;
+    DWORD bytes=sizeof(id);
+    if (SUCCEEDED(IDirect3DTexture8_GetPrivateData(tex,&key,&id,&bytes))) goto done;
+    if (panel_attempts>=32) goto done;
+    ++panel_attempts;
+    D3DLOCKED_RECT lock;
+    if (FAILED(IDirect3DTexture8_LockRect(tex,0,&lock,NULL,D3DLOCK_READONLY))) goto done;
+    id=lock.pBits && lock.Pitch>=(int)desc.Width*4 ?
+        ui_panel_match(lock.pBits,lock.Pitch,desc.Width) : 0;
+    IDirect3DTexture8_UnlockRect(tex,0);
+    IDirect3DTexture8_SetPrivateData(tex,&key,&id,sizeof(id),0);
+done:
+    IDirect3DBaseTexture8_Release(base);
+    return id;
+}
+
+/* AGrad_NL requests anisotropic minification and linear mip filtering even
+   outside the world pass. Select base-only bilinear on these three draws;
+   restore through the original setter so the game cache stays coherent. */
+static int panel_draw(IDirect3DDevice8 *dev,HRESULT *result) {
+    int id=panel_texture(dev);
+    if (id<1 || id>3) return 0;
+    static const D3DTEXTURESTAGESTATETYPE keys[]={D3DTSS_MINFILTER,D3DTSS_MAGFILTER,D3DTSS_MIPFILTER};
+    static const DWORD desired[]={D3DTEXF_LINEAR,D3DTEXF_LINEAR,D3DTEXF_NONE};
+    DWORD saved[ARRAYSIZE(keys)];
+    unsigned i=0;
+    for (;i<ARRAYSIZE(keys);i++) {
+        if (FAILED(IDirect3DDevice8_GetTextureStageState(dev,0,keys[i],&saved[i]))) break;
+        if (saved[i]!=desired[i] && FAILED(g_real_tss(dev,0,keys[i],desired[i]))) break;
+    }
+    int ready=i==ARRAYSIZE(keys);
+    if (ready) {
+        FX_RECORD(panel_seen|=1u<<id);
+        *result=g_real_DIP(dev,D3DPT_TRIANGLELIST,0,4,0,2);
+    }
+    while (i) {
+        --i;
+        if (saved[i]!=desired[i] && FAILED(g_real_tss(dev,0,keys[i],saved[i])))
+            log_line("Ship panel: sampler restore failed\n");
+    }
+    return ready;
+}
+
+static HRESULT scene_draw(IDirect3DDevice8* dev, D3DPRIMITIVETYPE type,
+        UINT min, UINT vertices, UINT start, UINT triangles, int tile) {
     DWORD fvf, op;
     D3DMATRIX world, view, proj, wv, wvp, constants, saved;
     HRESULT hr;
-    if (dev == g_d3d8dev && type == D3DPT_TRIANGLELIST && !cloud_disabled &&
-        cloud_pass(dev, min, vertices, start, triangles, &hr)) return hr;
+    if (fx_ready && fx_scene && dev == g_d3d8dev && type == D3DPT_TRIANGLELIST) {
+        if (planet_draw(dev,min,vertices,start,triangles,&hr)) return hr;
+        if (reflect_active() && reflect_hull(dev,min,vertices,start,triangles,0,&hr)) return hr;
+    }
     if (dev != g_d3d8dev || !g_star_vs || type != D3DPT_TRIANGLELIST ||
-        !star_subset(min, vertices, start, triangles) ||
+        tile<0 ||
         FAILED(IDirect3DDevice8_GetVertexShader(dev, &fvf)) || fvf != 0x212 ||
         FAILED(IDirect3DDevice8_GetTextureStageState(dev, 1, D3DTSS_COLOROP, &op)) ||
         op != D3DTOP_MODULATEALPHA_ADDCOLOR) goto original;
 
+    if (fx_scene && fx_ready && !fx_star && fx_resume) fx_begin_world(dev);
+    if (fx_scene) fx_star = fx_scene;
+    if (fx_ready && fx_scene && (reflect_active() || (triangles==90 && fx.smooth_background)) && sky_material(dev)) {
+        fx9_sky_tile((IUnknown *)dev,tile);
+    }
     /* Read the effective matrices, including the widescreen correction.
        Never reuse another scene's camera or freeze player zoom. */
     if (FAILED(IDirect3DDevice8_GetTransform(dev, D3DTS_WORLD, &world)) ||
@@ -533,7 +502,24 @@ static HRESULT WINAPI star_draw(IDirect3DDevice8* dev, D3DPRIMITIVETYPE type,
         IDirect3DDevice8_SetVertexShader(dev, fvf);
         goto failed;
     }
+    struct FxState *sky=NULL;
+    if (fx_scene && fx_ready && !sky_disabled && sky_correction_requested() && sky_material(dev)) {
+        /* Only the numbered skies have the 40-triangle belt's cap projection. */
+        HRESULT setup=fx9_sky_begin((IUnknown*)dev,&fx,triangles==40,&sky);
+        if (FAILED(setup)) {
+            sky_disabled=1;
+            log_line("FX sky shader unavailable; using original levels until reset\n");
+        }
+    }
     hr = g_real_DIP(dev, type, min, vertices, start, triangles);
+    if (sky) {
+        HRESULT restore=fx9_restore(sky);
+        if (FAILED(restore) || FAILED(hr)) {
+            sky_disabled=1;
+            log_line("FX sky draw or restore failed; disabling sky levels until reset\n");
+            if (FAILED(hr) && SUCCEEDED(restore)) hr=g_real_DIP(dev,type,min,vertices,start,triangles);
+        } else FX_RECORD(++sky_draws);
+    }
     HRESULT restored = IDirect3DDevice8_SetVertexShaderConstant(dev, 0, &saved, 4);
     if (FAILED(IDirect3DDevice8_SetVertexShader(dev, fvf)) || FAILED(restored) || FAILED(hr)) {
         log_line("== StarUV: draw or restore failed, disabling shader ==\n");
@@ -549,6 +535,28 @@ original:
     return g_real_DIP(dev, type, min, vertices, start, triangles);
 }
 
+/* The engine caches material states. Enclose all paths through scene_draw,
+   including generated planet meshes and the native fallback, in one scope. */
+static HRESULT WINAPI star_draw(IDirect3DDevice8* dev,D3DPRIMITIVETYPE type,
+                                 UINT min,UINT vertices,UINT start,UINT triangles) {
+    HRESULT hr;
+    fx_finish_rings(dev);
+    if (soft_ready(dev) && soft_indexed(dev,type,min,vertices,start,triangles,&hr)) return hr;
+    if (dev==g_d3d8dev && type==D3DPT_TRIANGLELIST && g_real_tss &&
+        glass_draw(dev,min,vertices,start,triangles,&hr)) return hr;
+    if (dev==g_d3d8dev && fx_ready && reflect_enabled && type==D3DPT_TRIANGLELIST &&
+        corvette_section(min,vertices,start,triangles) && corvette_draw(dev,min,vertices,start,triangles,&hr)) return hr;
+    if (dev==g_d3d8dev && type==D3DPT_TRIANGLELIST && !min && vertices==4 && !start && triangles==2 &&
+        g_real_tss && g_ship_scene && g_ship_scene==fx_scene && panel_draw(dev,&hr)) return hr;
+    FilterState saved;
+    int tile=star_tile(min,vertices,start,triangles);
+    int filtered=(type==D3DPT_TRIANGLELIST || type==D3DPT_TRIANGLESTRIP) &&
+                  tile<0 && surface_filter_begin(dev,&saved);
+    hr=scene_draw(dev,type,min,vertices,start,triangles,tile);
+    if (filtered) surface_filter_end(&saved);
+    return hr;
+}
+
 static void install_star_uv(IDirect3DDevice8* dev) {
     static const DWORD decl[] = {
         D3DVSD_STREAM(0), D3DVSD_REG(0, D3DVSDT_FLOAT3), D3DVSD_REG(3, D3DVSDT_FLOAT3),
@@ -559,6 +567,7 @@ static void install_star_uv(IDirect3DDevice8* dev) {
         D3DSIO_M4x4, 0xc00f0000, 0x90e40000, 0xa0e40000, /* m4x4 oPos, v0, c0 */
         D3DSIO_MOV,  0xe0030000, 0x90e40007,             /* mov oT0.xy, v7 */
         D3DSIO_MOV,  0xe0030001, 0x90e40008,             /* mov oT1.xy, v8 */
+        D3DSIO_MOV,  0xe0070002, 0x90e40000,             /* mov oT2.xyz, v0: sky mesh position */
         D3DVS_END()
     };
     DWORD oldp, handle = 0;
@@ -583,7 +592,6 @@ static void install_star_uv(IDirect3DDevice8* dev) {
 /* Preserve the installed d3d9proxy's tci=1 rule without the capture proxy.
    d3d8to9 forwards these two stage states unchanged. Track the game's
    requested index, not our override. Other COUNT2 passes animate planets. */
-static HRESULT (WINAPI *g_real_tss)(IDirect3DDevice8*, DWORD, D3DTEXTURESTAGESTATETYPE, DWORD);
 static DWORD g_stage1_index;
 
 static HRESULT WINAPI set_stage_state(IDirect3DDevice8* dev, DWORD stage,
@@ -599,14 +607,38 @@ static HRESULT WINAPI set_stage_state(IDirect3DDevice8* dev, DWORD stage,
     return g_real_tss(dev, stage, state, value);
 }
 
+/* The skinned space monster switches a mixed device to software VP.
+   On return the wrapper reports UV0 but hardware can still generate the
+   previous glow's camera normals. Repeating UV0 alone is a cached no-op.
+   Force a real change, then restore the two material inputs without
+   touching the game's state cache or the stage-1 reflection tracker. */
+static HRESULT (WINAPI *real_render_state)(IDirect3DDevice8*,D3DRENDERSTATETYPE,DWORD);
+static HRESULT WINAPI monster_render_state(IDirect3DDevice8 *dev,D3DRENDERSTATETYPE state,DWORD value) {
+    DWORD software;
+    if (state!=D3DRS_SOFTWAREVERTEXPROCESSING || value || dev!=g_d3d8dev ||
+        FAILED(IDirect3DDevice8_GetRenderState(dev,state,&software)) || !software)
+        return real_render_state(dev,state,value);
+
+    HRESULT hr=real_render_state(dev,state,value);
+    if (FAILED(hr)) return hr;
+    for (DWORD stage=0;stage<2;stage++) {
+        DWORD index;
+        if (FAILED(IDirect3DDevice8_GetTextureStageState(dev,stage,D3DTSS_TEXCOORDINDEX,&index))) continue;
+        if (SUCCEEDED(g_real_tss(dev,stage,D3DTSS_TEXCOORDINDEX,index ? 0 : 1)) &&
+            FAILED(g_real_tss(dev,stage,D3DTSS_TEXCOORDINDEX,index))) {
+            static int warned;
+            if (!warned) { warned=1; log_line("Space monster: texture coordinate restore failed\n"); }
+        }
+    }
+    return hr;
+}
+
 static HRESULT WINAPI my_CreateDevice(void* d3d8, UINT adapter, int devType,
         HWND focus, DWORD behavior, void* params, void** outdev) {
-    HRESULT hr = g_real_CreateDevice(d3d8, adapter, devType, focus, behavior, params, outdev);
+    HRESULT hr = border_create(d3d8, adapter, devType, focus, behavior, params, outdev);
     if (SUCCEEDED(hr) && outdev && *outdev) {
+        int main_layout=device_layout(params);
         g_d3d8dev = *outdev;
-        body_count = 0;
-        cloud_disabled = 0;
-        cloud_reset();
         void** vtbl = *(void***)*outdev;
         DWORD oldp;
         if (!g_real_SetTransform) {
@@ -624,23 +656,42 @@ static HRESULT WINAPI my_CreateDevice(void* d3d8, UINT adapter, int devType,
             vt->SetTextureStageState = set_stage_state;
             VirtualProtect(&vt->SetTextureStageState, sizeof(void*), oldp, &oldp);
         }
+        if ((behavior & D3DCREATE_MIXED_VERTEXPROCESSING) &&
+            vt->SetTextureStageState==set_stage_state && vt->SetRenderState!=monster_render_state &&
+            VirtualProtect(&vt->SetRenderState,sizeof(void*),PAGE_READWRITE,&oldp)) {
+            real_render_state=vt->SetRenderState;
+            vt->SetRenderState=monster_render_state;
+            VirtualProtect(&vt->SetRenderState,sizeof(void*),oldp,&oldp);
+        }
         install_star_uv(*outdev);
+        fx_install(*outdev);
+        /* Keep the polling fallback for devices without a Reset hook. */
+        InterlockedExchange(&layout_on_device,main_layout && vt->Reset==fx_reset);
     }
     return hr;
 }
-void* WINAPI my_Direct3DCreate8(UINT sdkver) {
-    void* d3d8 = g_real_D3DC8(sdkver);
+static void patch_text_spacing(BYTE *exe);
+/* d3d8.def exposes this function to the game. The SDK symbol below is
+   linked to the separately named, unmodified d3d8to9 renderer. */
+IDirect3D8* WINAPI my_Direct3DCreate8(UINT sdkver) {
+#ifndef HG_RENDER_TEST
+    if (!g_exe) return Direct3DCreate8(sdkver);
+    InitOnceExecuteOnce(&early_once,early_start,NULL,NULL);
+#endif
+    IDirect3D8 *d3d8=Direct3DCreate8(sdkver);
     if (d3d8) {
         void** vtbl = *(void***)d3d8;
         DWORD oldp;
         if (!g_real_CreateDevice) {
+            if (g_exe) patch_text_spacing(g_exe);
             g_real_CreateDevice = (tCreateDevice)vtbl[15];
             VirtualProtect(&vtbl[15], 4, PAGE_READWRITE, &oldp);
             vtbl[15] = my_CreateDevice;
             VirtualProtect(&vtbl[15], 4, oldp, &oldp);
+            InterlockedExchange(&layout_on_device,1);
         }
         if (!g_real_GetAdapterModeCount) {
-            g_real_GetAdapterModeCount = (HRESULT (WINAPI*)(void*, UINT))vtbl[6];
+            g_real_GetAdapterModeCount = (UINT (WINAPI*)(void*, UINT))vtbl[6];
             g_real_EnumAdapterModes = (HRESULT (WINAPI*)(void*, UINT, UINT, void*))vtbl[7];
             VirtualProtect(&vtbl[6], 4, PAGE_READWRITE, &oldp);
             vtbl[6] = my_GetAdapterModeCount;
@@ -648,7 +699,10 @@ void* WINAPI my_Direct3DCreate8(UINT sdkver) {
             VirtualProtect(&vtbl[7], 4, PAGE_READWRITE, &oldp);
             vtbl[7] = my_EnumAdapterModes;
             VirtualProtect(&vtbl[7], 4, oldp, &oldp);
-            log_line("== IDirect3D8 mode enumeration hooked (3 widescreen modes) ==\n");
+            char line[96];
+            snprintf(line,sizeof(line),"== IDirect3D8 mode enumeration hooked (%u modes) ==\n",
+                     my_GetAdapterModeCount(d3d8,0));
+            log_line(line);
         }
     }
     return d3d8;
@@ -658,6 +712,12 @@ void* WINAPI my_Direct3DCreate8(UINT sdkver) {
 static BOOL (WINAPI *g_real_ClipCursor)(const RECT*) = 0;
 
 static BOOL WINAPI my_ClipCursor(const RECT* r) {
+    if (border_window) {
+        /* OnDeactivate restores the desktop clip saved at startup, not
+           a render-space rectangle. Release it even before focus changes. */
+        if ((DWORD)__builtin_return_address(0)==HG(0x4f4066,0x4f2b1e)) return ClipCursor(NULL);
+        return border_clip(r);
+    }
     if (r && g_real_ClipCursor) {
         RECT r2 = *r;
         int w = r2.right - r2.left;
@@ -706,6 +766,7 @@ static void patch_clipcursor(void* exe) {
 static BOOL (WINAPI *g_real_SetCursorPos)(int, int) = 0;
 
 static BOOL WINAPI my_SetCursorPos(int x, int y) {
+    if (border_window) return border_set_cursor(x,y);
     if (g_pScreenW && g_pScreenH && *g_pScreenW > 0 && *g_pScreenH > 0) {
         if (x < 0) x = 0;
         if (y < 0) y = 0;
@@ -742,23 +803,11 @@ static void patch_setcursorpos(void* exe) {
     log_line(patched ? "== SetCursorPos IAT patched ==\n" : "== SetCursorPos not found in IAT ==\n");
 }
 
-/* ---- v27/v29: corner-panel corner-anchor via file-read interception ----
-   Intercept the BMOD bytes as the game reads them:
-   BR (screenselect.BMOD): patch the 186.33 floats (4A 55 3A 43) to
-   259.0 (00 80 81 43) = +72.67 TRPS units (calibrated 2026-10-12).
-   BL (starmap_alap*.BMOD): patch the authored OBST pos-x floats -
-   alap/select variants: 7.274771 (EC CA E8 40),
-   nagy variants: 0.002476811 (00 52 22 3B) -
-   subtracting bl_delta = (designW-800)/4 (=66.67 at 16:9), which
-   removes the (designW-800)/2 centering shift (1 unit = 2 design px,
-   same factor as the BR calibration). Resolution-independent.
-   Pure data interception - no file edits, no game-code hooks. */
+/* ScreenSelect and Back atlas fitting. Wide placement is draw-only. */
 static HANDLE (WINAPI *g_real_CreateFileA)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE) = 0;
 static BOOL (WINAPI *g_real_ReadFile)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED) = 0;
 __attribute__((used)) static HANDLE g_brpanel_handle = 0;
 __attribute__((used)) static HANDLE g_backpanel_handle = 0;
-__attribute__((used)) static HANDLE g_blpanel_handles[8];
-__attribute__((used)) static int g_blpanel_n = 0;
 
 static int is_screenselect_path(LPCSTR p) {
     if (!p) return 0;
@@ -784,40 +833,11 @@ static int is_screenselect_back_path(LPCSTR p) {
     return 0;
 }
 
-static int is_starmap_alap_path(LPCSTR p) {
-    if (!p) return 0;
-    const char* s = p;
-    while (*s) s++;
-    while (s > p && s[-1] != '\\' && s[-1] != '/') s--;
-    return (_strnicmp(s, "starmap_alap", 12) == 0);
-}
-
-static int bl_handle(HANDLE h) {
-    int i;
-    for (i = 0; i < g_blpanel_n; i++)
-        if (g_blpanel_handles[i] == h) return 1;
-    return 0;
-}
-
-static float bl_delta(void) {
-    /* v29 calibration @1080p: the NAGY meshes (BL ship buttons, pos 0.0025)
-       scale at ~2.91 px/u. Removing the full (designW-800)/2 = 133.33
-       design container shift = 240px -> 82.5u (user-verified: left edge
-       7px).
-       v60: +8.55 (82.5 -> 91.05) = ~25px more left, matching the TL
-       alap adjustment (user-calibrated). */
-    return 91.05f;
-}
-
-static float bl_delta_alap(void) {
-    /* v29 calibration @1080p (ALAP mesh = TL base button, pos x 7.274771).
-       Fit (no pos.y/z patches): x = 235 - 2.96*D  (66.1->40, 77.2->5,
-       79.6->0). D=76.7 -> 6px, target 8 -> 76.0.
-       NOTE: pos.y leaks into screen x via depth/perspective (~-3.1 px/u) -
-       do not patch pos.y.
-       v60: +8.44 (76.34 -> 84.78) = ~25px more left (user-calibrated:
-       40px was 15px too far). */
-    return 84.78f;
+static float left_frame_shift(float wide) {
+    /* Both frame sizes use depth 1800. Remove only the extra width from
+       the calibrated 16:9 offset, keeping the edge inset even at 4:3.
+       Screen center and corner compensation move right, the view left. */
+    return wide-(1.f-hud_extension())*240.f*(2*1800-1595)/(1.3589f*960.f);
 }
 
 static float bl_z_delta(void) {
@@ -827,84 +847,149 @@ static float bl_z_delta(void) {
     return 2.06f;
 }
 
+/* TL contents at depth 1200 project at ~0.815 px/Z at 1080p. The system
+   mesh sits ~3 px above its pivot. Lower the origins before animation,
+   picking and hover projection; the separate Alap backgrounds anchor them. */
+static int center_system_models(BYTE *exe) {
+    enum { SYSTEM_DROP=10, ROW_DROP=6 };
+    typedef struct { DWORD rva; BYTE offset,drop,code[11]; } Placement;
+    static const Placement shared[]={
+        {0x3a0bf8,1,SYSTEM_DROP,{0xb8,0x6c,2,0,0,0x2b,0x45,0x88,0x89,0x85,0x94}},
+        {0x39d6fe,7,ROW_DROP,   {0x6b,0xd2,0x57,0xf7,0xda,0x81,0xc2,0x6c,2,0,0}},
+        {0x39df33,7,ROW_DROP,   {0x6b,0xc9,0x57,0xf7,0xd9,0x81,0xc1,0x6c,2,0,0}},
+        {0x39e74c,7,ROW_DROP,   {0x6b,0xc9,0x64,0xf7,0xd9,0x81,0xc1,0x58,2,0,0}} /* moons */
+    };
+    static const Placement russian[]={
+        {0x394a31,1,SYSTEM_DROP,{0xb8,0x6c,2,0,0,0x2b,0x45,0x88,0x89,0x85,0x94}},
+        {0x3915a0,6,ROW_DROP,   {0x6b,0xc0,0x57,0xf7,0xd8,0x05,0x6c,2,0,0,0x89}},
+        {0x391dbb,7,ROW_DROP,   {0x6b,0xc9,0x57,0xf7,0xd9,0x81,0xc1,0x6c,2,0,0}},
+        {0x3925cd,7,ROW_DROP,   {0x6b,0xc9,0x64,0xf7,0xd9,0x81,0xc1,0x58,2,0,0}}
+    };
+    const Placement *sites=HG(shared,russian);
+    for (unsigned i=0;i<ARRAYSIZE(shared);i++)
+        if (memcmp(exe+sites[i].rva,sites[i].code,sizeof(sites[i].code))) return 0;
+
+    /* Acquire all three code pages before changing any immediate. */
+    const DWORD pages[]={HG(0x39d000,0x391000),HG(0x39e000,0x392000),HG(0x3a0000,0x394000)};
+    DWORD old[ARRAYSIZE(pages)],tmp;
+    unsigned n=0;
+    while (n<ARRAYSIZE(pages) && VirtualProtect(exe+pages[n],4096,PAGE_EXECUTE_READWRITE,&old[n])) n++;
+    int ok=n==ARRAYSIZE(pages);
+    if (ok) {
+        for (unsigned i=0;i<ARRAYSIZE(shared);i++)
+            exe[sites[i].rva+sites[i].offset]-=sites[i].drop;
+        FlushInstructionCache(GetCurrentProcess(),exe+pages[0],0x4000);
+    }
+    while (n) {
+        --n;
+        VirtualProtect(exe+pages[n],4096,old[n],&tmp);
+    }
+    return ok;
+}
+
 
 static HANDLE WINAPI my_CreateFileA(LPCSTR name, DWORD acc, DWORD share,
         LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl) {
     HANDLE h = g_real_CreateFileA(name, acc, share, sa, disp, flags, tmpl);
+    if (h != INVALID_HANDLE_VALUE && disp == OPEN_EXISTING && acc == GENERIC_READ &&
+        !(flags & (FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING | FILE_FLAG_DELETE_ON_CLOSE))) {
+        DWORD saved = GetLastError();
+        HANDLE replacement = ui_png_override(name, log_line);
+        if (replacement != INVALID_HANDLE_VALUE) {
+            CloseHandle(h);
+            h = replacement;
+        }
+        SetLastError(saved);
+    }
+    /* A closed panel handle can be reused for a different file. */
+    if (h==g_brpanel_handle) g_brpanel_handle=NULL;
+    if (h==g_backpanel_handle) g_backpanel_handle=NULL;
     if (h != INVALID_HANDLE_VALUE && is_screenselect_path(name)) {
         g_brpanel_handle = h;
     }
     if (h != INVALID_HANDLE_VALUE && is_screenselect_back_path(name)) {
         g_backpanel_handle = h;
     }
-    if (h != INVALID_HANDLE_VALUE && is_starmap_alap_path(name)) {
-        if (g_blpanel_n < 8) g_blpanel_handles[g_blpanel_n++] = h;
-    }
     return h;
+}
+
+#include "engine_trails.inc"
+#include "menu_visibility.inc"
+
+/* Fit the stock 50x10 button quads to their sampled artwork before the
+   pivot patches. Screens has a square atlas; Back uses a 2:1 atlas and
+   keeps its lower edge fixed so the corner margin survives the resize. */
+static int back_fitted;
+static int fit_screen_select(BYTE *data, DWORD size, int back) {
+    static const WORD screens[] = {1443,3283,5125,6965,8806,10645,
+                                   12479,14314,15928,17764,19463,21296};
+    static const WORD states[] = {0x1e4,0x4c8};
+    const WORD *offsets=back ? states : screens;
+    unsigned count=back ? ARRAYSIZE(states) : ARRAYSIZE(screens);
+    float aspect=back ? 2.f : 1.f;
+    if (size != (back ? 1796 : 22266) || memcmp(data,"OMOD",4)) return 0;
+    DWORD hash = 2166136261u;
+    for (DWORD i=0; i<size; ++i) hash = (hash ^ data[i])*16777619u;
+    if (hash != (back ? 0xa95c7be1u : 0xadc36a25u)) return 0;
+    for (unsigned i=0; i<count; ++i) {
+        BYTE *vertices = data + offsets[i] + 20;
+        float v[4][8]; /* XYZ, normal, UV; file offsets are unaligned */
+        memcpy(v,vertices,sizeof(v));
+        float width = v[1][0] - v[0][0];
+        float half = 0.5f * width * (v[0][7]-v[2][7]) / ((v[1][6]-v[0][6])*aspect);
+        float center = back ? v[0][1]+half : (v[0][1]+v[2][1])*0.5f;
+        for (int j=0; j<4; ++j) {
+            float y = j<2 ? center-half : center+half;
+            memcpy(vertices+j*sizeof(v[0])+4,&y,sizeof(y));
+        }
+    }
+    return 1;
+}
+
+static void settings_align_options(char *data,DWORD size);
+
+/* Keep the translated C_OPT_64 lookup. Only shorten the stock English line. */
+static void settings_event_label(char *data,DWORD size) {
+    static const char key[]="[C_OPT_64]\r\n", old[]="RND event probability", label[]="Random events";
+    const size_t len=sizeof(key)-1+sizeof(old)-1+2;
+    for (size_t i=0;i+len<=size;i++) {
+        if (data[i]!='[' || memcmp(data+i,key,sizeof(key)-1)) continue;
+        char *text=data+i+sizeof(key)-1;
+        if (!memcmp(text,old,sizeof(old)-1) && !memcmp(data+i+len-2,"\r\n",2)) {
+            memcpy(text,label,sizeof(label)-1);
+            memset(text+sizeof(label)-1,' ',sizeof(old)-sizeof(label));
+        }
+        break;
+    }
 }
 
 static BOOL WINAPI my_ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD out, LPOVERLAPPED ov) {
     BOOL r = g_real_ReadFile(h, buf, n, out, ov);
     if (!r || !buf || !out || *out == 0) return r;
+    if (!ov && *out==TRAIL_BYTES && trail_apply(buf,*out)) return r;
+    if (!ov && menu_probe_hidden && hide_menu_probe(buf,*out)) return r;
     DWORD got = *out;
+    if (!ov && got>=9 && got<=0x10000 && !memcmp(buf,"[Options]",9)) settings_align_options(buf,got);
+    if (!ov && got>=11 && !memcmp(buf,"[H_S_M_013]",11)) settings_event_label(buf,got);
     if (got > 0x40000) got = 0x40000;
     if (h == g_brpanel_handle) {
-        BYTE* b = (BYTE*)buf;
-        for (DWORD i = 0; i + 4 <= got; i++) {
-            if (b[i] == 0x4A && b[i + 1] == 0x55 && b[i + 2] == 0x3A && b[i + 3] == 0x43) {
-                /* v27: 186.33 -> 259.0 = the 16:9 right-corner anchor
-                   (3.6066 px/TRPS). v60: ship-scene view-shift
-                   compensation: 259.0 -> 331.67.
-                   v62: 331.67 = the cull limit (the game hides the
-                   panel when its OBST x crosses ~333.33 = the 4:3
-                   design box). The 16:9-edge move happens at DRAW
-                   time via the type-0x100 compensation in
-                   my_SetTransform (BR_PANEL_SHIFT) - the file value
-                   must stay at 331.67 so the cull never fires. */
-                float nv = 331.67f;
-                memcpy(&b[i], &nv, 4);
-            }
-        }
+        if (!ov) fit_screen_select(buf,got,0);
     }
     else if (h == g_backpanel_handle) {
-        /* v66: the BR panel's back arrow is its OWN mesh
-           (gfx/interface/screenselect/back.bmod) with the panel's
-           ORIGINAL authored OBST x float (186.3332). The panel's file
-           patch (186.33 -> 331.67, see above) never touched back.bmod,
-           so the arrow rendered ~240px left of the panel on the
-           planet/empire/research screens (user-reported). The same
-           +145.34 got the arrow culled by the game (invisible), and a
-           device-copy matrix shift did NOT move its draw at all (the
-           screen scene positions its models from the loaded OBST), so
-           the fix is an in-buffer OBST patch with the user-calibrated
-           value +72.0 authored units (2026-10-19). */
+        /* Back and back01 use the same OBST pivot, without a view shift. */
         BYTE* b = (BYTE*)buf;
+        if (!ov && fit_screen_select(b,got,1)) back_fitted=1;
         for (DWORD i = 0; i + 4 <= got; i++) {
-            if (b[i] == 0x4A && b[i + 1] == 0x55 && b[i + 2] == 0x3A && b[i + 3] == 0x43) {
-                float nv = 186.3332f + 72.0f;
-                memcpy(&b[i], &nv, 4);
+            if (memcmp(b+i,"\x4a\x55\x3a\x43",4)) continue;
+            float x=SCREEN_X;
+            if (i+12<=got && !memcmp(b+i+8,"\x46\x4b\x1a\xc3",4)) {
+                float z;
+                memcpy(&z,b+i+8,4);
+                x+=BACK_DX/BR_PX_PER_UNIT;
+                z-=BACK_DY/BR_PX_PER_UNIT;
+                memcpy(b+i+8,&z,4);
             }
-        }
-    }
-    else if (bl_handle(h)) {
-        BYTE* b = (BYTE*)buf;
-        int hasA = 0;
-        for (DWORD i = 0; i + 4 <= got && !hasA; i++) {
-            if (b[i] == 0xEC && b[i + 1] == 0xCA && b[i + 2] == 0xE8 && b[i + 3] == 0x40) hasA = 1;
-        }
-        for (DWORD i = 0; i + 4 <= got; i++) {
-            int isA = (b[i] == 0xEC && b[i + 1] == 0xCA && b[i + 2] == 0xE8 && b[i + 3] == 0x40);
-            int isB = (b[i] == 0x00 && b[i + 1] == 0x52 && b[i + 2] == 0x22 && b[i + 3] == 0x3B);
-            int isZ = (hasA && b[i] == 0x10 && b[i + 1] == 0x36 && b[i + 2] == 0xEE && b[i + 3] == 0xBC);
-            if (isA || isB || isZ) {
-                float oldv;
-                float nv;
-                memcpy(&oldv, &b[i], 4);
-                if (isA) nv = oldv - bl_delta_alap();
-                else if (isB) nv = oldv - bl_delta();
-                else nv = oldv - bl_z_delta();
-                memcpy(&b[i], &nv, 4);
-            }
+            memcpy(b+i,&x,4);
         }
     }
     return r;
@@ -954,21 +1039,11 @@ static void patch_fileio(void* exe) {
     log_line(buf);
 }
 
-/* ---- widescreen resolution list (v24.57/24.60) ----
-   The graphics options screen enumerates IDirect3D8 (the game imports
-   only Direct3DCreate8) via GetAdapterModeCount / EnumAdapterModes
-   (vtable slots 6/7). We replace them with exactly the 3 widescreen
-   modes. The game's list builder FUN_00447ad3 also hardcodes a mode
-   cap (800..1600 x 600..1200, formats 22/31, aspect >= 4:3) - the
-   caps must be raised (v24.60) or the modes get filtered out and the
-   game crashes on the empty list. The startup validation below keeps
-   the registry value inside the list (no 800x600 reset). ---- */
-
-/* raise FUN_00447ad3's hardcoded mode caps: width <= 1600 (0x640) ->
-   3840, height <= 1200 (0x4B0) -> 2160 */
+/* Steam 447AD3 filters the results of slots 6/7 before building the
+   graphics menu. Retain the 800x600 minimum and the lower aspect bound. */
 static void patch_mode_caps(void* exe) {
-    BYTE* p1 = (BYTE*)exe + (0x447B66 - 0x400000);
-    BYTE* p2 = (BYTE*)exe + (0x447B73 - 0x400000);
+    BYTE* p1 = (BYTE*)exe + HG(0x47b66,0x47f15);
+    BYTE* p2 = (BYTE*)exe + HG(0x47b73,0x47f22);
     DWORD oldp;
     if (*(DWORD*)p1 == 0x640) {
         VirtualProtect(p1, 4, PAGE_EXECUTE_READWRITE, &oldp);
@@ -978,14 +1053,14 @@ static void patch_mode_caps(void* exe) {
     }
     if (*(DWORD*)p2 == 0x4B0) {
         VirtualProtect(p2, 4, PAGE_EXECUTE_READWRITE, &oldp);
-        *(DWORD*)p2 = 0x870;
+        *(DWORD*)p2 = 2400;
         VirtualProtect(p2, 4, oldp, &oldp);
-        log_line("== mode cap height 1200 -> 2160 patched ==\n");
+        log_line("== mode cap height 1200 -> 2400 patched ==\n");
     }
     /* the 4:3-only aspect filter: "test $0x41,%ah; jp reject" at
        0x447BCF rejects every ratio strictly above 4:3 -> NOP it so
        widescreen modes are accepted (the <4:3 reject stays). */
-    BYTE* p3 = (BYTE*)exe + (0x447BCF - 0x400000);
+    BYTE* p3 = (BYTE*)exe + HG(0x47bcf,0x47f7f);
     if (p3[0] == 0xF6 && p3[1] == 0xC4 && p3[2] == 0x41 &&
         p3[3] == 0x0F && p3[4] == 0x8A) {
         VirtualProtect(p3, 9, PAGE_EXECUTE_READWRITE, &oldp);
@@ -1022,9 +1097,8 @@ static DWORD g_sfx_ignored[16];   /* ignored-site return addresses logged */
 static int g_sfx_ignored_n = 0;
 
 static int sfx_teardown_site(DWORD ret) {
-    return ret == 0x57DAF3 ||   /* FUN_0057da88: Stop on dying buffer  */
-           ret == 0x57DB27 ||   /* FUN_0057da88: SetCurrentPosition(0) */
-           ret == 0x57DC31;     /* FUN_0057dbce: Stop on the pause path */
+    return ret == HG(0x57daf3,0x579e94) || ret == HG(0x57db27,0x579ec8) ||
+           ret == HG(0x57dc31,0x579fcf);
 }
 
 /* 0x589E59 = FUN_00589ccb's SetNotificationPositions (the channel
@@ -1035,7 +1109,7 @@ static int sfx_teardown_site(DWORD ret) {
    without notifications. Ignore ONLY this hr at this site and keep
    the sound. */
 static int sfx_notify_site_ignorable(DWORD ret, int hr) {
-    return ret == 0x589E59 && hr == (int)0x88780032;
+    return ret == HG(0x589e59,0x5860c5) && hr == (int)0x88780032;
 }
 
 __attribute__((used, noinline)) static void sound_fatal_fallback(DWORD callersite, int hr,
@@ -1062,7 +1136,7 @@ __attribute__((used, noinline)) static void sound_fatal_fallback(DWORD callersit
         (msg && *msg) ? msg : "(unknown code)");
     log_line(buf);
     if (g_exe) {
-        BYTE* p = (BYTE*)g_exe + (0xC66FA0 - 0x400000);
+        BYTE* p = g_exe + HG(0x866fa0,0x850690);
         DWORD oldp;
         VirtualProtect(p, 1, PAGE_READWRITE, &oldp);
         *p = 1;
@@ -1107,15 +1181,13 @@ __attribute__((naked)) static void stub_sound_retry_check(void) {
     );
 }
 
-/* replaces the CALL 0x582dcd at 0x582d3f (the fatal handler inside
-   FUN_00581d27). Entry: [esp] = retaddr, [esp+4] = this, [esp+8] = msg;
-   EBP = FUN_00581d27's own frame -> [EBP+4] = the return address of
-   FUN_00581d27's CALLER (the failing call site), [EBP+8] = hr.
-   Logs (site + hr + msg) + disables sound + RET; the caller then does
-   ADD ESP,8. */
+/* 0x582D3F in the fatal branch of 0x581D27. Steam pushes two arguments
+   and cleans them up. GOG NOPs both pushes, the call AND the cleanup.
+   Both still format the message in the same EBP frame. Return to the
+   edition's own cleanup, using only the common locals and arguments. */
 __attribute__((naked)) static void stub_sound_fatal_msg(void) {
     __asm__ volatile (
-        "movl 8(%esp), %eax\n"
+        "leal -0x200(%ebp), %eax\n"
         "pushl %eax\n"
         "movl 8(%ebp), %ecx\n"
         "pushl %ecx\n"
@@ -1127,40 +1199,60 @@ __attribute__((naked)) static void stub_sound_fatal_msg(void) {
     );
 }
 
+static int write_call(BYTE *p,void *stub) {
+    DWORD old,tmp,rel=(DWORD)stub-(DWORD)(p+5);
+    if (!VirtualProtect(p,5,PAGE_EXECUTE_READWRITE,&old)) return 0;
+    memcpy(p+1,&rel,4);
+    p[0]=0xe8;
+    FlushInstructionCache(GetCurrentProcess(),p,5);
+    VirtualProtect(p,5,old,&tmp);
+    return 1;
+}
+
+static int sfx_runtime(BYTE *exe,HgEdition edition) {
+    BYTE *p=exe+(edition==HG_RU107 ? 0x17f069 : 0x182d3f);
+    /* hg_loi_image verified the 14 bytes before p. Check the fatal flag
+       branch, call/cleanup and common epilogue before using the frame. */
+    if (memcmp(p-18,"\x85\xc9\x74\x16",4) || memcmp(p+8,"\x5f\x8b\xe5\x5d\xc2\x08\x00",7)) return 0;
+    if ((edition==HG_STEAM || edition==HG_RU107) && !memcmp(p,"\xe8\x89\x00\x00\x00\x83\xc4\x08",8))
+        return write_call(p,stub_sound_fatal_msg);
+    if (edition==HG_GOG && !memcmp(p,"\x90\x90\x90\x90\x90\x90\x90\x90",8))
+        return write_call(p,stub_sound_fatal_msg);
+    return 0;
+}
+
 static void patch_sound_fix(void* exe) {
     if (!g_cfg_soundfix) return;
+    HgEdition edition=hg_loi_image(exe);
+    if (!edition) return;
     DWORD base = (DWORD)exe;
-    g_sfx_init_bail = (void*)(base + (0x5892D7 - 0x400000));
-    g_sfx_orig_581d27 = (void*)(base + (0x581D27 - 0x400000));
-    g_sfx_nosound = (void*)(base + (0xC66FA0 - 0x400000));
-    g_sfx_retry_cont = (void*)(base + (0x58923E - 0x400000));
+    int ru=edition==HG_RU107;
+    g_sfx_init_bail = (void*)(base + (ru ? 0x18555b : 0x1892d7));
+    g_sfx_orig_581d27 = (void*)(base + (ru ? 0x17e057 : 0x181d27));
+    g_sfx_nosound = (void*)(base + (ru ? 0x850690 : 0x866fa0));
+    g_sfx_retry_cont = (void*)(base + (ru ? 0x1854c3 : 0x18923e));
     int n = 0;
 
     /* 1) the init's four fatal handler calls -> check-and-bail stub */
     {
-        static const DWORD sites[4] = { 0x58917E, 0x589239, 0x589275, 0x5892C7 };
+        static const DWORD shared[]={0x58917e,0x589239,0x589275,0x5892c7};
+        static const DWORD russian[]={0x585403,0x5854be,0x5854fa,0x58554b};
+        const DWORD *sites=ru ? russian : shared;
         for (int i = 0; i < 4; i++) {
             BYTE* p = (BYTE*)base + (sites[i] - 0x400000);
-            if (p[0] != 0xE8) continue;
-            DWORD tgt = sites[i] + 5 + *(DWORD*)(p + 1);
-            if (tgt != 0x581D27) continue;   /* re-patched or wrong binary: skip */
-            DWORD nrel = (DWORD)((BYTE*)&stub_sound_init_check - (p + 5));
-            DWORD oldp;
-            VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-            *(DWORD*)(p + 1) = nrel;
-            VirtualProtect(p, 5, oldp, &oldp);
-            n++;
+            if (!calls_target(p,(DWORD)g_sfx_orig_581d27)) continue;
+            n+=write_call(p,stub_sound_init_check);
         }
     }
 
     /* 2) the CONTROLUNAVAIL retry tail (had NO error check at all) */
     {
-        BYTE* p = (BYTE*)base + (0x58921B - 0x400000);
+        BYTE* p = (BYTE*)base + (ru ? 0x1854a0 : 0x18921b);
         /* original 12 bytes: 8B 85 58 FF FF FF (mov eax,[ebp-0xA8])
            C6 40 1C 00 (mov byte [eax+0x1c],0) EB 17 (jmp 0x58923E) */
         if (p[0] == 0x8B && p[1] == 0x85 && p[2] == 0x58 && p[3] == 0xFF &&
             p[4] == 0xFF && p[5] == 0xFF && p[6] == 0xC6 && p[7] == 0x40 &&
-            p[8] == 0x1C && p[9] == 0x00 && p[10] == 0xEB) {
+            p[8] == 0x1C && p[9] == 0x00 && p[10] == 0xEB && p[11] == 0x17) {
             DWORD nrel = (DWORD)((BYTE*)&stub_sound_retry_check - (p + 11));
             BYTE nb[12];
             nb[0] = 0x8B; nb[1] = 0x85; nb[2] = 0x58; nb[3] = 0xFF;
@@ -1169,28 +1261,17 @@ static void patch_sound_fix(void* exe) {
             *(DWORD*)(nb + 7) = nrel;
             nb[11] = 0x90;                        /* nop */
             DWORD oldp;
-            VirtualProtect(p, 12, PAGE_EXECUTE_READWRITE, &oldp);
-            for (int i = 0; i < 12; i++) p[i] = nb[i];
-            VirtualProtect(p, 12, oldp, &oldp);
-            n++;
-        }
-    }
-
-    /* 3) the fatal handler call inside FUN_00581d27 -> log + disable + return */
-    {
-        BYTE* p = (BYTE*)base + (0x582D3F - 0x400000);
-        if (p[0] == 0xE8) {
-            DWORD tgt = 0x582D3F + 5 + *(DWORD*)(p + 1);
-            if (tgt == 0x582DCD) {               /* re-patched or wrong binary: skip */
-                DWORD nrel = (DWORD)((BYTE*)&stub_sound_fatal_msg - (p + 5));
-                DWORD oldp;
-                VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-                *(DWORD*)(p + 1) = nrel;
-                VirtualProtect(p, 5, oldp, &oldp);
+            if (VirtualProtect(p, 12, PAGE_EXECUTE_READWRITE, &oldp)) {
+                memcpy(p,nb,sizeof(nb));
+                FlushInstructionCache(GetCurrentProcess(),p,sizeof(nb));
+                VirtualProtect(p, 12, oldp, &oldp);
                 n++;
             }
         }
     }
+
+    /* 3) fatal DirectSound status -> log + disable + return */
+    n+=sfx_runtime(exe,edition);
 
     if (n) {
         g_sfx_installed = 1;
@@ -1253,7 +1334,7 @@ __attribute__((naked)) static void stub_5cacd8(void) {
 }
 
 static void patch_effect_guard(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x5CACD8 - 0x400000);
+    BYTE* p = (BYTE*)exe + HG(0x1cacd8,0x1c6ed8);
     if (p[0] == 0xE8) return;   /* already patched */
     /* original: FF 90 EC 00 00 00 = CALL [EAX+0xEC] */
     if (p[0] != 0xFF || p[1] != 0x90 || p[2] != 0xEC ||
@@ -1268,41 +1349,79 @@ static void patch_effect_guard(void* exe) {
     *(DWORD*)(p + 1) = nrel;
     p[5] = 0x90;
     VirtualProtect(p, 6, oldp, &oldp);
-    log_line("== EffectGuard installed (0x5CACD8) ==\n");
+    log_line("== EffectGuard installed ==\n");
 }
 
-/* startup: if the registry resolution is not one of the 3 modes,
-   rewrite it to 1920x1080 (keeps the game from resetting to 800x600) */
-typedef struct { DWORD w, h, refresh, format; } WsMode;
-static const WsMode g_ws_modes[3] = {
-    { 1920, 1080, 60, 22 },   /* D3DFMT_X8R8G8B8 */
-    { 2560, 1440, 60, 22 },
-    { 3840, 2160, 60, 22 }
+/* The presentation fit works in both directions. Keep every index stable
+   across display changes, including downsampling taller modes. */
+typedef struct { int w,h; } WsMode;
+static const WsMode popular_modes[]={
+    {800,600}, {1024,768}, {1152,864},
+    {1280,720}, {1280,800}, {1280,960}, {1360,768}, {1366,768},
+    {1400,1050}, {1440,900}, {1440,1080}, {1600,900}, {1600,1200},
+    {1680,1050}, {1920,1080}, {1920,1200}, {1920,1440},
+    {2048,1536}, {2304,1440}, {2560,1440}, {2560,1600},
+    {2880,1800}, {2880,2160}, {3200,1800}, {3200,2000},
+    {3840,2160}, {3840,2400}
 };
-#define WS_MODES 3
 
-static HRESULT WINAPI my_GetAdapterModeCount(void* d3d8, UINT adapter) {
-    return WS_MODES;
-}
-
-static HRESULT WINAPI my_EnumAdapterModes(void* d3d8, UINT adapter, UINT mode, void* out) {
-    if (mode >= WS_MODES) return 0x8876086C;   /* D3DERR_INVALIDCALL */
-    DWORD* m = (DWORD*)out;
-    m[0] = g_ws_modes[mode].w;
-    m[1] = g_ws_modes[mode].h;
-    m[2] = g_ws_modes[mode].refresh;
-    m[3] = g_ws_modes[mode].format;
+static int listed_mode(int w,int h) {
+    for (UINT i=0;i<ARRAYSIZE(popular_modes);i++)
+        if (w==popular_modes[i].w && h==popular_modes[i].h) return 1;
     return 0;
 }
 
-/* startup: if the registry resolution is not one of the 3 modes,
-   rewrite it to 1920x1080 (keeps the game from resetting to 800x600) */
+static UINT WINAPI my_GetAdapterModeCount(void* d3d8, UINT adapter) {
+    return ARRAYSIZE(popular_modes);
+}
+
+static HRESULT WINAPI my_EnumAdapterModes(void* d3d8, UINT adapter, UINT mode, void* out) {
+    if (!out || mode>=ARRAYSIZE(popular_modes)) return D3DERR_INVALIDCALL;
+    WsMode m=popular_modes[mode];
+    *(D3DDISPLAYMODE*)out=(D3DDISPLAYMODE){m.w,m.h,60,D3DFMT_X8R8G8B8};
+    return D3D_OK;
+}
+
+/* Alt+F4 can exit the options screen before the native settings writer
+   runs. Only commit a grid selection after the main device accepts it. */
+static WsMode requested_mode;
+static const char resolution_key[]="Software\\Digital Reality\\Haegemonia";
+
+static LONG write_resolution(HKEY key,WsMode mode) {
+    char x[16],y[16];
+    snprintf(x,sizeof(x),"%d",mode.w);
+    snprintf(y,sizeof(y),"%d",mode.h);
+    LONG error=RegSetValueExA(key,"ResolutionX",0,REG_SZ,(const BYTE*)x,strlen(x)+1);
+    if (error) return error;
+    return RegSetValueExA(key,"ResolutionY",0,REG_SZ,(const BYTE*)y,strlen(y)+1);
+}
+
+static void commit_resolution(UINT width,UINT height) {
+    WsMode mode=requested_mode;
+    requested_mode=(WsMode){0};
+    if ((DWORD)g_exe!=0x400000 || mode.w!=width || mode.h!=height || !listed_mode(mode.w,mode.h)) return;
+    /* Use the same 32-bit registry view as the game's startup reader. */
+    HKEY key;
+    LONG error=RegOpenKeyExA(HKEY_LOCAL_MACHINE,resolution_key,0,KEY_READ|KEY_WRITE,&key);
+    if (!error) {
+        error=write_resolution(key,mode);
+        RegCloseKey(key);
+    }
+    char line[100];
+    snprintf(line,sizeof(line),"Resolution: applied %dx%d, registry status=%ld\n",mode.w,mode.h,error);
+    log_line(line);
+}
+
 static void validate_reg_resolution(void) {
+    RECT screen={0};
+    if (borderless_enabled) border_monitor(&screen);
+    WsMode fallback={1920,1080};
+    if (listed_mode(screen.right-screen.left,screen.bottom-screen.top))
+        fallback=(WsMode){screen.right-screen.left,screen.bottom-screen.top};
     HKEY hk = 0;
     char buf[64];
     DWORD cb, type;
-    long r = RegOpenKeyExA(HKEY_LOCAL_MACHINE,
-        "Software\\Digital Reality\\Haegemonia", 0, KEY_READ | KEY_WRITE, &hk);
+    long r = RegOpenKeyExA(HKEY_LOCAL_MACHINE,resolution_key,0,KEY_READ|KEY_WRITE,&hk);
     if (r != 0) return;
     int w = 0, h = 0;
     cb = sizeof(buf);
@@ -1311,19 +1430,12 @@ static void validate_reg_resolution(void) {
     cb = sizeof(buf);
     if (RegQueryValueExA(hk, "ResolutionY", 0, &type, (LPBYTE)buf, &cb) == 0 && type == 1)
         h = atoi(buf);
-    int ok = 0;
-    for (int i = 0; i < WS_MODES; i++) {
-        if ((DWORD)w == g_ws_modes[i].w && (DWORD)h == g_ws_modes[i].h) { ok = 1; break; }
-    }
-    if (!ok) {
-        RegSetValueExA(hk, "ResolutionX", 0, REG_SZ, (const BYTE*)"1920", 5);
-        RegSetValueExA(hk, "ResolutionY", 0, REG_SZ, (const BYTE*)"1080", 5);
-        {
-            char l[160];
-            _snprintf(l, sizeof(l),
-                "== resolution validation: %dx%d not in list -> set 1920x1080 ==\n", w, h);
-            log_line(l);
-        }
+    if (!listed_mode(w,h)) {
+        char line[160];
+        LONG error=write_resolution(hk,fallback);
+        snprintf(line,sizeof(line),"== resolution validation: %dx%d not in list -> %s %dx%d ==\n",
+                 w,h,error ? "failed to set" : "set",fallback.w,fallback.h);
+        log_line(line);
     }
     else {
         char l[160];
@@ -1334,8 +1446,7 @@ static void validate_reg_resolution(void) {
     RegCloseKey(hk);
 }
 
-/* ---- hghook.ini config (next to Game.exe, re-read at each start) ---- */
-static char g_cfg_path[MAX_PATH];
+/* ---- hghook.ini config (next to the game, re-read at each start) ---- */
 static float g_cfg_line_factor = 0.85f;
 static float g_cfg_letter_spacing = 1.0f;
 static float g_cfg_word_spacing = 6.0f;
@@ -1346,10 +1457,8 @@ static float g_cfg_row4k = 1.8f;
 static float g_cfg_cursor_scale = 0.5f;
 static float g_cfg_icon_scale = 0.66f;
 static int g_cfg_overlap_labels = 1;   /* 1 = allow starmap labels to overlap */
-static int g_ai_extension_enabled = 0; /* [QoL] AIPlayersExtensionEnabled */
-static int g_rotation_enabled = 1;     /* [QoL] RotationSmoothEnabled */
 __attribute__((used)) static float g_rotation_boost = 3.2f;
-__attribute__((used)) static float g_rotation_sens = 0.025f;
+__attribute__((used)) static float g_rotation_sens = 0.04f;
 
 static float cfg_float(const char* sec, const char* key, float def) {
     char buf[64];
@@ -1358,65 +1467,62 @@ static float cfg_float(const char* sec, const char* key, float def) {
     return (float)atof(buf);
 }
 
-static void load_config(void) {
-    char exep[MAX_PATH];
-    GetModuleFileNameA(NULL, exep, sizeof(exep));
-    {
-        char *p = strrchr(exep, '\\');
-        if (p) *p = 0;
-        _snprintf(g_cfg_path, sizeof(g_cfg_path), "%s\\hghook.ini", exep);
-    }
-    if (GetFileAttributesA(g_cfg_path) == INVALID_FILE_ATTRIBUTES) {
+static int load_config(void) {
+    int created=0;
+    if (game_file(g_cfg_path,"hghook.ini") && GetFileAttributesA(g_cfg_path)==INVALID_FILE_ATTRIBUTES &&
+        GetLastError()==ERROR_FILE_NOT_FOUND) {
         FILE* f = fopen(g_cfg_path, "w");
         if (f) {
-            fprintf(f,
-                "; hghook.ini - Haegemonia widescreen mod tweaks\n"
-                "; Next to Game.exe. Re-read at every game start.\n"
-                "; Delete a line (or the file) to use the built-in default.\n"
+            fputs(
+                "; Haegemonia: Legions of Iron - Widescreen Mod\n"
                 "\n"
                 "[Text]\n"
-                "; line height factor (0.85 = original ink vs v-rect padding)\n"
                 "LineFactor=0.85\n"
-                "; extra advance per glyph, design px (b2e418)\n"
+                "; Extra letter spacing and space width in pixels before scaling.\n"
                 "LetterSpacing=1.0\n"
-                "; advance of the space character, design px (b30f40)\n"
                 "WordSpacing=6.0\n"
                 "\n"
                 "[UI]\n"
-                "; centering threshold = 800*scale*ShiftFactor + ShiftSlack\n"
                 "ShiftFactor=1.004\n"
                 "ShiftSlack=6\n"
-                "; list row pitch = RowFactor*cellH at 1080p, *Row4K/scale above\n"
+                "; List row spacing at 1080p and adjustment for higher resolutions.\n"
                 "RowFactor=0.66\n"
                 "Row4K=1.8\n"
-                "\n"
-                "[Cursor]\n"
                 "CursorScale=0.5\n"
-                "\n"
-                "[Icons]\n"
-                "; map icons + slider scale about their center\n"
                 "IconScale=0.66\n"
+                "\n[SoundFix]\n"
+                "; Continue without audio if DirectSound fails.\n"
+                "SoundErrorFallbackEnabled=1\n"
+                "\n[Graphics]\n"
+                "BorderlessWindow=1\nBorderlessNativeSize=0\nFPSCounterEnabled=0\n"
+                "; 0 = off, 1 = VSync, 2 = VRR (enable in driver; caps FPS at refresh rate minus 3).\nSyncMode=0\n"
+                "FPSCap=300\n\n"
+                "EngineTrailFadeStart=10000\nEngineTrailFadeEnd=20000\n\n"
+                "; Master switch for the effects below.\n"
+                "GraphicsEnhancementsEnabled=1\nAntiAliasingEnabled=1\n"
+                "; 1 = 2x MSAA, 2 = 4x MSAA.\nAntiAliasingQuality=2\n"
+                "; 0 = trilinear, 2/4/8/16 = anisotropic filtering.\nAnisotropicFiltering=16\n"
+                "SelfShadows=1\nAmbientOcclusion=1\nSoftParticleDistance=5.0\n\n"
+                "AtmosphereMode=1\nPlanetClouds=1\n"
+                "; Intensity: 0 to 2. Thickness: 0.01 to 0.10. Inner glow: 0 to 1.5.\n"
+                "AtmosphereIntensity=0.85\nAtmosphereThickness=0.09\nAtmosphereInnerGlow=0.55\n"
+                "; Surface detail: 0 = basic, 2 = medium, 3 = high.\nPlanetTessellation=3\n\n"
+                "SkyPixelationFixEnabled=1\n"
+                "SkyPremultiplyAlphaEnabled=1\nSkyBrightness=110\nSkyContrast=135\n\n"
+                "BloomEnabled=1\nBloomIntensity=0.50\nBloomSpread=0.65\n"
+                "BloomThreshold=0.8\nBloomSoftKnee=0.15\n\nReflectionIntensity=0.75\nReflectionsEnabled=1\n"
                 "\n"
                 "[QoL]\n"
-                "; Camera: 0 = original rotation, 1 = use boost and sensitivity below.\n"
-                "RotationSmoothEnabled=1\n"
-                "; Higher = faster response (0.1 to 50).\n"
+                "; Show the animated menu probe.\nMainMenuProbeEnabled=1\n"
+                "; Camera rotation response speed: 0.1 to 50.\n"
                 "RotationBoost=3.2\n"
-                "; Lower = more mouse movement per degree (0.025 to 4).\n"
-                "RotationSens=0.025\n"
-                "; Skirmish: 1 = up to 7 AI opponents. For vanilla, use 0 and the original Inf\\Prism\\Start.inf.\n"
-                "AIPlayersExtensionEnabled=1\n"
-                "; Starmap: 0 = avoid overlapping labels, 1 = allow overlap.\n"
-                "OverlappingLabels=1\n"
-                "\n"
-                "[SoundFix]\n"
-                "; 1 = a DirectSound error NEVER shows the fatal \"Sound\n"
-                "; System Error\" box or exits the game. Startup failures\n"
-                "; run the game with sound disabled; runtime errors stop\n"
-                "; the audio and the game keeps going. Errors are logged\n"
-                "; to proj_log.txt. 0 = vanilla behavior (crash on error).\n"
-                "SoundErrorFallbackEnabled=1\n");
-            fclose(f);
+                "; Sensitivity: 0.025 to 4. Lower values require more mouse movement.\n"
+                "RotationSens=0.04\n"
+                "; Allow starmap labels to overlap.\n"
+                "OverlappingLabels=1\n\n"
+                "; Save a JPEG in Screenshots: F1 to F12, or 0 to disable.\nScreenshotKey=F10\n",f);
+            created=!ferror(f);
+            if (fclose(f)) created=0;
         }
     }
     g_cfg_line_factor = cfg_float("Text", "LineFactor", 0.85f);
@@ -1426,40 +1532,39 @@ static void load_config(void) {
     g_cfg_shift_slack = cfg_float("UI", "ShiftSlack", 6.0f);
     g_cfg_row_factor = cfg_float("UI", "RowFactor", 0.66f);
     g_cfg_row4k = cfg_float("UI", "Row4K", 1.8f);
-    g_cfg_cursor_scale = cfg_float("Cursor", "CursorScale", 0.5f);
-    g_cfg_icon_scale = cfg_float("Icons", "IconScale", 0.66f);
-    /* Each QoL key wins independently. The old QoLFeaturesEnabled only gated AI. */
-    g_ai_extension_enabled = GetPrivateProfileIntA("QoL", "AIPlayersExtensionEnabled",
-        GetPrivateProfileIntA("QoL", "QoLFeaturesEnabled", 1, g_cfg_path), g_cfg_path);
-    g_cfg_overlap_labels = GetPrivateProfileIntA("QoL", "OverlappingLabels",
-        GetPrivateProfileIntA("MapLabels", "OverlappingLabels", 1, g_cfg_path), g_cfg_path);
-    g_rotation_enabled = GetPrivateProfileIntA("QoL", "RotationSmoothEnabled",
-        GetPrivateProfileIntA("RotationSmooth", "RotationSmoothEnabled", 1, g_cfg_path), g_cfg_path);
-    g_rotation_boost = cfg_float("QoL", "RotationBoost", cfg_float("RotationSmooth", "RotationBoost", 3.2f));
+    g_cfg_cursor_scale = cfg_float(cfg_section(g_cfg_path,"UI","Cursor"),"CursorScale",0.5f);
+    g_cfg_icon_scale = cfg_float(cfg_section(g_cfg_path,"UI","Icons"),"IconScale",0.66f);
+    menu_visibility_config(g_cfg_path);
+    trail_config(g_cfg_path);
+    const char *labels=cfg_section(g_cfg_path,"QoL","MapLabels");
+    const char *camera=cfg_section(g_cfg_path,"QoL","RotationSmooth");
+    g_cfg_overlap_labels = GetPrivateProfileIntA(labels,"OverlappingLabels",1,g_cfg_path);
+    g_rotation_boost = cfg_float(camera,"RotationBoost",3.2f);
     if (g_rotation_boost < 0.1f) g_rotation_boost = 0.1f;
     if (g_rotation_boost > 50.0f) g_rotation_boost = 50.0f;
-    g_rotation_sens = cfg_float("QoL", "RotationSens", cfg_float("RotationSmooth", "RotationSens", 0.025f));
+    g_rotation_sens = cfg_float(camera,"RotationSens",0.04f);
     if (g_rotation_sens < 0.025f) g_rotation_sens = 0.025f;
     if (g_rotation_sens > 4.0f) g_rotation_sens = 4.0f;
     g_cfg_soundfix = (int)GetPrivateProfileIntA("SoundFix", "SoundErrorFallbackEnabled", 1, g_cfg_path);
+    fx_config(g_cfg_path);
     {
         char buf[MAX_PATH + 256];
         _snprintf(buf, sizeof(buf),
-            "== CONFIG %s: Line=%.2f Letter=%.2f Word=%.2f Shift=%.3f+%.0f Row=%.2f/%.2f Cursor=%.2f Icon=%.2f Overlap=%d AIExtension=%d Rotation=%d/x%.1f/s%.3f SoundFix=%d ==\n",
+            "== CONFIG %s: Line=%.2f Letter=%.2f Word=%.2f Shift=%.3f+%.0f Row=%.2f/%.2f Cursor=%.2f Icon=%.2f Overlap=%d Rotation=x%.1f/s%.3f SoundFix=%d ==\n",
             g_cfg_path, g_cfg_line_factor, g_cfg_letter_spacing, g_cfg_word_spacing,
             g_cfg_shift_factor, g_cfg_shift_slack, g_cfg_row_factor, g_cfg_row4k,
-            g_cfg_cursor_scale, g_cfg_icon_scale, g_cfg_overlap_labels, g_ai_extension_enabled,
-            g_rotation_enabled, g_rotation_boost, g_rotation_sens, g_cfg_soundfix);
+            g_cfg_cursor_scale, g_cfg_icon_scale, g_cfg_overlap_labels,
+            g_rotation_boost, g_rotation_sens, g_cfg_soundfix);
         log_line(buf);
     }
+    return created;
 }
 
 /* ================= v86 flare occlusion restore =================
    The Steam exe's flare-occlusion compute FUN_00440226 is missing the
-   32-bit-format compare block (see the header comment / HANDOFF.md).
+   start of the 32-bit-format compare block. GOG has it intact.
    This patch replaces the dead tail at 0x440525 ("MOV ECX,[EBP-0x10];
-   XOR EDX,EDX; MOV ESP,EBP; POP EBP; RET") with a jump to
-   occ_compute_stub, which replays the GOG 1.07 block's exact logic
+   XOR EDX,EDX") with a jump to occ_compute_stub, which replays the compare
    against the Steam stack layout:
    - pixel  = [ebp-0x10] (bounds-checked by the caller code)
    - window = [ebp-0x14..-0x12] low B/G/R, [ebp-0x18..-0x16] high
@@ -1514,37 +1619,107 @@ __attribute__((naked, used)) static void occ_compute_stub(void) {
     );
 }
 
-static void patch_occ_compute(void* exe) {
-    {
-        IMAGE_DOS_HEADER* dos = (IMAGE_DOS_HEADER*)exe;
-        if (IsBadReadPtr(dos, sizeof(IMAGE_DOS_HEADER))) return;
-        IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)((BYTE*)exe + dos->e_lfanew);
-        if (IsBadReadPtr(nt, sizeof(IMAGE_NT_HEADERS))) return;
-        if (nt->OptionalHeader.SizeOfImage != 0x873000) return;  /* Steam only */
-    }
-    BYTE* p = (BYTE*)exe + (0x440525 - 0x400000);
+static void patch_occ_compute(BYTE *exe) {
+    if (hg_loi_image(exe)!=HG_STEAM) return;
     static const BYTE want[9] = {0x8B, 0x4D, 0xF0, 0x33, 0xD2, 0x8B, 0xE5, 0x5D, 0xC3};
-    if (p[0] == 0xE9) return;
-    if (memcmp(p, want, 9) != 0) {
-        log_line("== occ-restore: 0x440525 bytes mismatch (exe changed?), skipped ==\n");
+    /* Leave the unreachable RET tail intact for hg_loi_image. */
+    patch_mid(exe,0x440525,occ_compute_stub,want,sizeof(want),"flare occlusion compute restored");
+}
+
+/* The engine also uses the pooled 1.0 for picker rows and glyph height,
+   and 8.0 for menu animation. Redirect horizontal text reads only. Two
+   width checks compute spaces as 7+1; keep their final +1 stock. */
+static float space_before_padding;
+static int redirect_text_advances(BYTE *exe) {
+    enum { LETTER, SPACE, PADDED_SPACE };
+    typedef struct { DWORD rva; BYTE kind, before[3], after[3]; } Advance;
+    static const Advance shared[]={
+        {0xf0389,LETTER,      {0xe8,0xd8,0x00},{0xd9,0x5d,0xe8}},
+        {0xf03a0,PADDED_SPACE,{0xd9,0x45,0xe8},{0xd8,0x05,0x18}},
+        {0xf0a2d,LETTER,      {0xff,0xd9,0x02},{0xd8,0x45,0xf8}},
+        {0xf0a3e,SPACE,       {0xd9,0x45,0xf8},{0xd9,0x5d,0xf8}},
+        {0xf1ba2,LETTER,      {0xe8,0xd8,0x02},{0xd9,0x9d,0x7c}},
+        {0xf1bb3,PADDED_SPACE,{0xd9,0x45,0xe8},{0xd8,0x05,0x18}},
+        {0xf2089,LETTER,      {0xff,0xd9,0x00},{0xd8,0x45,0xe8}},
+        {0xf209a,SPACE,       {0xd9,0x45,0xe8},{0xd9,0x5d,0xe8}},
+        {0xf243e,SPACE,       {0xd9,0x45,0xf0},{0xd9,0x5d,0xf0}},
+        {0xf25bd,LETTER,      {0x98,0xd9,0x01},{0xd8,0x45,0xf0}},
+        {0xf2732,LETTER,      {0xff,0xd9,0x02},{0xd8,0x45,0xf0}}
+    };
+    static const Advance russian[]={
+        {0xef2c1,LETTER,      {0xe8,0xd8,0x02},{0xd9,0x5d,0xe8}},
+        {0xef2d8,PADDED_SPACE,{0xd9,0x45,0xe8},{0xd8,0x05,0xf8}},
+        {0xef936,LETTER,      {0xff,0xd9,0x02},{0xd8,0x45,0xf8}},
+        {0xef947,SPACE,       {0xd9,0x45,0xf8},{0xd9,0x5d,0xf8}},
+        {0xf0a2b,LETTER,      {0xe8,0xd8,0x01},{0xd9,0x9d,0x7c}},
+        {0xf0a3c,PADDED_SPACE,{0xd9,0x45,0xe8},{0xd8,0x05,0xf8}},
+        {0xf0f78,LETTER,      {0xff,0xd9,0x01},{0xd8,0x45,0xe8}},
+        {0xf0f89,SPACE,       {0xd9,0x45,0xe8},{0xd9,0x5d,0xe8}},
+        {0xf1309,SPACE,       {0xd9,0x45,0xf0},{0xd9,0x5d,0xf0}},
+        {0xf1427,LETTER,      {0xac,0xd9,0x01},{0xd8,0x45,0xf0}}
+    };
+    const Advance *sites=HG(shared,russian);
+    unsigned count=HG(ARRAYSIZE(shared),ARRAYSIZE(russian));
+    const DWORD stock[]={HG(0xb2e418,0xb193f8),HG(0xb30f40,0xb1bf20),HG(0xb314b0,0xb1c490)};
+    const DWORD target[]={ (DWORD)(uintptr_t)&g_cfg_letter_spacing,
+                           (DWORD)(uintptr_t)&g_cfg_word_spacing,
+                           (DWORD)(uintptr_t)&space_before_padding };
+    if (!isfinite(g_cfg_letter_spacing) || !isfinite(g_cfg_word_spacing)) return 0;
+    unsigned pending=0;
+    for (unsigned i=0;i<count;i++) {
+        unsigned kind=sites[i].kind;
+        if (kind==LETTER ? g_cfg_letter_spacing==1.f : g_cfg_word_spacing==8.f) continue;
+        BYTE *op=exe+sites[i].rva;
+        DWORD addr;
+        memcpy(&addr,op+2,sizeof(addr));
+        if (memcmp(op-3,sites[i].before,3) || op[0]!=0xd8 || op[1]!=0x05 ||
+            memcmp(op+6,sites[i].after,3)) return 0;
+        if (kind==PADDED_SPACE && memcmp(op+8,&stock[LETTER],4)) return 0;
+        if (addr==target[kind]) continue;
+        if (addr!=stock[kind]) return 0;
+        pending|=1u<<i;
+    }
+    if (!pending) return 1;
+    /* Some operands are unaligned. Install once before device creation,
+       never from the periodic worker. Acquire all pages before writing. */
+    BYTE *start=exe+HG(0xf0000,0xef000);
+    DWORD old[3],tmp;
+    unsigned pages=0;
+    while (pages<ARRAYSIZE(old) && VirtualProtect(start+pages*4096,4096,PAGE_EXECUTE_READWRITE,&old[pages])) pages++;
+    int ok=pages==ARRAYSIZE(old);
+    if (ok) {
+        space_before_padding=g_cfg_word_spacing-1.f;
+        for (unsigned i=0;i<count;i++) if (pending&(1u<<i))
+            memcpy(exe+sites[i].rva+2,&target[sites[i].kind],sizeof(DWORD));
+        FlushInstructionCache(GetCurrentProcess(),start,3*4096);
+    }
+    while (pages) {
+        --pages;
+        VirtualProtect(start+pages*4096,4096,old[pages],&tmp);
+    }
+    return ok;
+}
+
+static void patch_text_spacing(BYTE *exe) {
+    if (g_cfg_letter_spacing==1.f && g_cfg_word_spacing==8.f) return;
+    if (!hg_loi(exe) || !redirect_text_advances(exe)) {
+        log_line("Text spacing: unsupported image, value or font sites; using stock spacing\n");
         return;
     }
-    DWORD oldp;
-    VirtualProtect(p, 9, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xE9;
-    *(DWORD*)(p + 1) = (DWORD)((BYTE*)&occ_compute_stub - (p + 5));
-    for (int i = 5; i < 9; i++) p[i] = 0x90;
-    VirtualProtect(p, 9, oldp, &oldp);
-    log_line("== occ-restore: flare occlusion compute restored (0x440525) ==\n");
+    log_line("Text spacing: horizontal font overrides applied\n");
 }
 
 /* ---- global design-width override (v1 core fix) ---- */
-static void patch_rdata_float(void* exe, DWORD rva, float val, const char* name) {    float* p = (float*)((BYTE*)exe + rva);
+static void patch_rdata_float(void* exe, DWORD rva, float val, const char* name) {
+    float* p = (float*)((BYTE*)exe + rva);
     if (*p == val) return;
     char buf[128];
     _snprintf(buf, sizeof(buf), "== %s override: %.4f -> %.4f ==\n", name, *p, val);
     DWORD oldp;
-    VirtualProtect(p, 4, PAGE_READWRITE, &oldp);
+    if (!VirtualProtect(p, 4, PAGE_READWRITE, &oldp)) {
+        log_line("== Layout override: page protection failed ==\n");
+        return;
+    }
     *p = val;
     VirtualProtect(p, 4, oldp, &oldp);
     log_line(buf);
@@ -1562,11 +1737,8 @@ static float g_rowh_factor;   /* defined at the rowh section; updated per scale 
 #endif
 
 static void design_width_override(void* exe) {
-    float* pDesW = (float*)((BYTE*)exe + 0xc0a790 - 0x400000);
-    DWORD* pW = (DWORD*)((BYTE*)exe + 0xc5127c - 0x400000);
-    DWORD* pH = (DWORD*)((BYTE*)exe + 0xc51280 - 0x400000);
-    patch_rdata_float(exe, 0xb2e418 - 0x400000, g_cfg_letter_spacing, "letterSpacing");
-    patch_rdata_float(exe, 0xb30f40 - 0x400000, g_cfg_word_spacing, "wordSpacing");
+    DWORD* pW = (DWORD*)((BYTE*)exe + SCREEN_RVA);
+    DWORD* pH = pW+1;
     if (*pW <= 0 || *pH <= 0) return;
     /* v49: b31a54 (790) is LEFT AT ITS ORIGINAL VALUE. Patching it past
        ~1000 (v43/v45/v46 tried 1056/1066) broke the general text layout
@@ -1578,15 +1750,9 @@ static void design_width_override(void* exe) {
     if ((double)*pW / (double)*pH > 1.34) {
         newv = 600.0f * (float)*pW / (float)*pH;
     }
-    float oldv = *pDesW;
-    if (oldv != newv) {
-        DWORD oldp;
-        VirtualProtect(pDesW, 4, PAGE_READWRITE, &oldp);
-        *pDesW = newv;
-        VirtualProtect(pDesW, 4, oldp, &oldp);
-        patch_rdata_float(exe, 0xb316d4 - 0x400000, newv, "layoutW");
-        patch_rdata_float(exe, 0xb3a848 - 0x400000, newv * 0.5f, "layoutCenter");
-    }
+    patch_rdata_float(exe, DESIGN_RVA, newv, "designW");
+    patch_rdata_float(exe, HG(0x7316d4,0x71c6b4), newv, "layoutW");
+    patch_rdata_float(exe, HG(0x73a848,0x725828), newv * 0.5f, "layoutCenter");
     {
         float scale = (float)*pH / 600.0f;
         if ((double)*pW / (double)*pH > 1.34) {
@@ -1603,7 +1769,6 @@ static void design_width_override(void* exe) {
             g_world_scale = 800.0f / newv;
             /* row pitch: keep the design result constant (= the 1080p
                calibration ROW_FACTOR*cellH*1.8) */
-            g_rowh_factor = g_cfg_row_factor * g_cfg_row4k / scale;
         }
         else {
             g_shift = 0.0f;
@@ -1612,9 +1777,28 @@ static void design_width_override(void* exe) {
             g_slide_shift_int = 0;
             g_tech_mouse_shift = 0.0f;
             g_world_scale = 1.0f;
-            g_rowh_factor = g_cfg_row_factor;
         }
+        /* 1.07 4F11F2 returns the unscaled cell height (+38h). Only
+           Steam/GOG return a pixel height that needs to be divided back. */
+        g_rowh_factor = g_cfg_row_factor * g_cfg_row4k / HG(scale,1.f);
     }
+}
+
+/* Steam caches W/designW at 43BDA1 and 43D059 immediately after the
+   device call returns. A later worker update cannot change that cache. */
+static void refresh_display_state(void);
+static int device_layout(const D3DPRESENT_PARAMETERS *params) {
+    static UINT width,height;
+    if (!g_exe || (const BYTE*)params!=g_exe+SCREEN_RVA ||
+        !params->BackBufferWidth || !params->BackBufferHeight) return 0;
+    design_width_override(g_exe);
+    if (requested_mode.w) commit_resolution(params->BackBufferWidth,params->BackBufferHeight);
+    if (width!=params->BackBufferWidth || height!=params->BackBufferHeight) {
+        width=params->BackBufferWidth;
+        height=params->BackBufferHeight;
+        refresh_display_state();
+    }
+    return 1;
 }
 
 /* ================= draw tracers + text centering (queue path only) ================= */
@@ -1645,7 +1829,18 @@ __attribute__((used)) DWORD g_saved_ebp2 = 0;
 #endif
 
 /* owner = the frame ABOVE the text system (queue/layout/funnel).
-   Map labels funnel via FUN_006941a7 (site ~0x69463e). */
+   Starmap plates call 0x4EF060 directly from 0x780FA1. */
+static int text_internal(DWORD ret) {
+    return (ret>=HG(0x438670,0x4389fe) && ret<=HG(0x4398d0,0x439c50)) ||
+           (ret>=HG(0x44ec00,0x44effe) && ret<=HG(0x44f800,0x44fc00)) ||
+           (ret>=HG(0x4ef000,0x4ee15d) && ret<=HG(0x4f3000,0x4f1ad0));
+}
+static int map_owner(DWORD ret) { return ret>=HG(0x780fa1,0x7751ba) && ret<=HG(0x787958,0x77bafc); }
+static int tech_owner(DWORD ret) { return ret>=HG(0x7d527c,0x7c8639) && ret<=HG(0x7df406,0x7d2713); }
+static int mp_owner(DWORD ret) { return ret>=HG(0x7ce33c,0x7c1846) && ret<=HG(0x7cef09,0x7c23f9); }
+static int planet_owner(DWORD ret) { return ret>=HG(0x74d20c,0x7419a0) && ret<=HG(0x750e80,0x74555a); }
+static int tooltip_owner(DWORD ret) { return ret>=HG(0x553274,0x54fa54) && ret<=HG(0x553c20,0x5503b0); }
+static int widget_owner(DWORD ret) { return ret>=HG(0x536a0f,0x533fd3) && ret<=HG(0x5374f3,0x534a0a); }
 static DWORD walk_owner_ret(DWORD* owner_frame) {
     DWORD f = g_saved_ebp;
     int i;
@@ -1655,9 +1850,7 @@ static DWORD walk_owner_ret(DWORD* owner_frame) {
         DWORD ret = *(DWORD*)(f + 4);
         DWORD next = *(DWORD*)f;
         if (ret < 0x400000 || ret > 0x400000 + 0xA00000) break;
-        if ((ret >= 0x438670 && ret <= 0x4398D0) ||   /* queue */
-            (ret >= 0x44EC00 && ret <= 0x44F800) ||   /* glyph/icon builders */
-            (ret >= 0x4EF000 && ret <= 0x4F3000)) {   /* text layout + funnel */
+        if (text_internal(ret)) {
             if (next <= f) break;
             f = next;
             continue;
@@ -1680,9 +1873,7 @@ static void walk_owner_chain(DWORD* out, int maxn) {
         DWORD ret = *(DWORD*)(f + 4);
         DWORD next = *(DWORD*)f;
         if (ret < 0x400000 || ret > 0x400000 + 0xA00000) break;
-        if ((ret >= 0x438670 && ret <= 0x4398D0) ||
-            (ret >= 0x44EC00 && ret <= 0x44F800) ||
-            (ret >= 0x4EF000 && ret <= 0x4F3000)) {
+        if (text_internal(ret)) {
             if (next <= f) break;
             f = next;
             continue;
@@ -1705,7 +1896,7 @@ static void walk_owner_chain(DWORD* out, int maxn) {
    Classifier: the popup opens at the click point's AUTHORED position
    (the combo widget's left edge in the 800-space) while the click
    (design mouse) is at the CENTERED position = authored + 133.33
-   design -> mouse - x > 100 means "needs centering" (x += g_pick_shift
+    design at 16:9. A gap over 75% of the shift means "needs centering" (x += g_pick_shift
    -> the popup lands at the mouse). Popups opened AT the mouse
    (mouse - x ~ 0) or at game-centered positions stay.
    Re-open = the open fn resets +0x88 to the fresh authored x ->
@@ -1722,18 +1913,21 @@ static DWORD g_popobjs[64];
 static float g_popx[64];
 static int g_popobjs_n = 0;
 
+#include "settings_popup.inc"
+
 __attribute__((used, noinline)) static void popup_clamp_shift(DWORD obj) {
+    if (settings_place((BYTE*)obj)) return;
     if (g_exe && obj >= 0x10000 && !IsBadReadPtr((void*)obj, 0xf0)) {
         float* px = (float*)(obj + 0x88);
         float x = *px;
-        float mx = *(float*)(g_exe + 0xc68030 - 0x400000);
+        float mx = *(float*)(g_exe + MOUSE_RVA);
         int i;
         for (i = 0; i < g_popobjs_n; i++) {
             if (g_popobjs[i] == obj) {
                 float lastx = g_popx[i];
                 if (x - lastx > 1.0f || lastx - x > 1.0f) {
                     /* fresh open position (the open fn reset +0x88) */
-                    if (g_pick_shift > 0.0f && mx - x > 100.0f) {
+                    if (g_pick_shift > 0.0f && mx - x > .75f*g_pick_shift) {
                         x += g_pick_shift;
                         *px = x;
                     }
@@ -1743,7 +1937,7 @@ __attribute__((used, noinline)) static void popup_clamp_shift(DWORD obj) {
             }
         }
         /* first time this popup object is seen */
-        if (g_pick_shift > 0.0f && mx - x > 100.0f) {
+        if (g_pick_shift > 0.0f && mx - x > .75f*g_pick_shift) {
             x += g_pick_shift;
             *px = x;
         }
@@ -1767,14 +1961,14 @@ run_clamp:
         float w = *(float*)(obj + 0x7c);
         float x = *px;
         float y = *py;
-        float dw = *(float*)(g_exe + 0xc0a790 - 0x400000);
+        float dw = *(float*)(g_exe + DESIGN_RVA);
         if (dw > 0.0f && dw < x + w) {
             *px = x - ((x + w) - dw);
         }
-        float limy = *(float*)(g_exe + 0xb31a50 - 0x400000);
+        float limy = *(float*)(g_exe + HG(0x731a50,0x71ca30));
         DWORD h = 0;
         {
-            DWORD fn = 0x00525CD9;
+            DWORD fn = HG(0x525cd9,0x5234bb);
             __asm__ volatile (
                 "movl %[o], %%ecx\n"
                 "movl %[f], %%eax\n"
@@ -1805,20 +1999,20 @@ __attribute__((naked)) static void popup_clamp_call_stub(void) {
 }
 
 static void patch_popup_clamp(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x525f18 - 0x400000);
+    BYTE* p = (BYTE*)exe + HG(0x125f18,0x1236eb);
     if (p[0] == 0xE9) return;
-    if (p[0] != 0xE8 || p[1] != 0x49 || p[2] != 0xFE || p[3] != 0xFF || p[4] != 0xFF) {
+    if (!calls_target(p,HG(0x525d66,0x523548))) {
         log_line("== popup clamp call bytes mismatch ==\n");
         return;
     }
-    g_popcall_resume = 0x525f18 + 5;
+    g_popcall_resume = (DWORD)(p+5);
     DWORD rel = (DWORD)((BYTE*)&popup_clamp_call_stub - (p + 5));
     DWORD oldp;
     VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
     p[0] = 0xE9;
     *(DWORD*)(p + 1) = rel;
     VirtualProtect(p, 5, oldp, &oldp);
-    log_line("== popup clamp call wrapped (0x525F18) ==\n");
+    log_line("== popup clamp call wrapped ==\n");
 }
 
 /* ---- version-text suffix ("Version 1.09" + our line) ----
@@ -1837,16 +2031,26 @@ static void patch_popup_clamp(void* exe) {
      crop and the space width are measured from the version batch
      every frame,
    - the vertex layout = {x, y, z, rhw, DIFFUSE, u, v} with the strip
-      order TL, TR, BR, BL; the diffuse is set per glyph (build ID =
-     light yellow, the rest white).
+       order TL, TR, BR, BL; the version numbers are light yellow,
+       the +R marker and other text white.
    Our nested batch is skipped by every 4728e shift rule via the
    g_suffix_draw flag. The version text itself is never touched. */
 #define VER_PREFIX "widescreen-fix "
-static const char g_menu_suffix[] = VER_PREFIX HG_BUILD_ID " by .Nx";
+#define VER_AUTHOR " by .Nx"
+#define FIX_TITLE VER_PREFIX "v" NX_FIX_VERSION
+#define REMASTER_MARK " +R "
+#define FIX_LABEL FIX_TITLE VER_AUTHOR
+/* Constructed on the worker before installing the version draw hook. */
+static char g_menu_suffix[sizeof(FIX_TITLE REMASTER_MARK "v4294967295-diag" VER_AUTHOR)]=FIX_LABEL;
+static void menu_label(const NxRemaster *module) {
+    if (module) {
+        snprintf(g_menu_suffix,sizeof(g_menu_suffix),FIX_TITLE REMASTER_MARK "v%lu%s" VER_AUTHOR,
+                 module->revision,module->stable ? "" : "-diag");
+    } else strcpy(g_menu_suffix,FIX_LABEL);
+}
 
 static volatile DWORD g_suffix_draw = 0;
 static volatile float g_ver_maxx = 0.0f;
-static volatile int g_ver_seen = 0;
 
 static volatile DWORD g_4728e_arg0 = 0, g_4728e_arg1 = 0, g_4728e_arg2 = 0,
     g_4728e_arg3 = 0, g_4728e_arg4 = 0, g_4728e_arg5 = 0,
@@ -1873,7 +2077,7 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
        0x14-byte slots {image, wrapper}; font = [wrapper+4] - the same
        walk as font_metrics_scan) */
     if (!g_sfont) {
-        DWORD obj = *(DWORD*)(g_exe + 0xc65d10 - 0x400000);
+        DWORD obj = *(DWORD*)(g_exe + TEXT_RVA);
         if (obj > 0x10000 && !IsBadReadPtr((void*)obj, 0x40)) {
             DWORD begin = *(DWORD*)(obj + 8);
             DWORD end = *(DWORD*)(obj + 0xc);
@@ -1970,13 +2174,15 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
        draw's args, only the verts pointer + the count change) */
     static float sverts[(sizeof(g_menu_suffix) - 1) * 4 * 7];
     float h = mxy - mny;
-    float Hf = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000);
+    float Hf = (float)*(DWORD*)(g_exe + SCREEN_RVA+4);
     float pad = 8.0f * (Hf / 1080.0f);
     float startx = g_ver_maxx + pad;
     float curx = startx, right = startx;
     float y0 = mny;
-    const int ypos = sizeof(VER_PREFIX) - 1;
-    const int ylen = sizeof(HG_BUILD_ID) - 1;
+    const int fix_start = sizeof(VER_PREFIX) - 1;
+    const int fix_end = sizeof(FIX_TITLE) - 1;
+    const int remaster_start = sizeof(FIX_TITLE REMASTER_MARK) - 1;
+    const int author_start = strlen(g_menu_suffix) - (sizeof(VER_AUTHOR) - 1);
     int n = 0;
     const char* c;
     for (c = g_menu_suffix; *c; c++) {
@@ -2003,7 +2209,10 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
             w = g_space_w;
             adv = g_space_w;
         }
-        DWORD colc = (n >= ypos && n < ypos + ylen) ? 0xFFFFFFE0 : 0xFFFFFFFF;
+        /* Keep the log separator, but render +Rv8 with no intervening gap. */
+        if (n == remaster_start - 1 && remaster_start < author_start) w = adv = 0;
+        int version = (n >= fix_start && n < fix_end) || (n >= remaster_start && n < author_start);
+        DWORD colc = version ? 0xFFFFFFE0 : 0xFFFFFFFF;
         float colf;
         memcpy(&colf, &colc, 4);
         float u1 = u0 + du * g_su_crop;
@@ -2034,37 +2243,28 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
         /* v81: advance by the game's formula, not the quad width */
         curx += adv;
     }
-    /* Fit longer build IDs in the space after the game's version. */
-    float endx = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000) - pad;
+    /* Make room for the full suffix on narrow screens by moving the
+       complete version line together, keeping the glyphs proportional. */
+    float endx = (float)*(DWORD*)(g_exe + SCREEN_RVA) - pad;
     if (endx <= startx || right <= startx) return;
     if (right > endx) {
-        float fit = (endx - startx) / (right - startx);
-        for (int i = 0; i < n * 4; i++)
-            sverts[i * 7] = startx + (sverts[i * 7] - startx) * fit;
+        float move=right-endx;
+        for (DWORD i=0;i<vcount;i++) v[i*fl]-=move;
+        for (int i=0;i<n*4;i++) sverts[i*7]-=move;
     }
     DWORD nv = (DWORD)(n * 4);
     DWORD a3 = nv;
     DWORD a4 = nv / 2;
-    DWORD fn = (DWORD)g_exe + (0x44728e - 0x400000);
+    DWORD fn = (DWORD)g_exe + (DRAW_INDEXED - 0x400000);
     DWORD sverts_ptr = (DWORD)sverts;
     DWORD se = g_saved_ebp, se2 = g_saved_ebp2;
     g_suffix_draw = 1;
-    __asm__ volatile (
-        "pushl %[a8]\n"
-        "pushl %[verts]\n"
-        "pushl %[a6]\n"
-        "pushl %[a5]\n"
-        "pushl %[a4]\n"
-        "pushl %[a3]\n"
-        "pushl %[a2]\n"
-        "pushl %[a1]\n"
-        "call *%[f]\n"
-        "addl $32, %%esp\n"
-        :
-        : [f] "r" (fn), [a1] "m" (g_4728e_arg0), [a2] "m" (g_4728e_arg1),
-          [a3] "m" (a3), [a4] "m" (a4), [a5] "m" (g_4728e_arg4),
-          [a6] "m" (g_4728e_arg5), [verts] "m" (sverts_ptr), [a8] "m" (g_4728e_arg7)
-        : "eax", "ecx", "edx", "memory", "cc");
+    typedef void (__cdecl *Batch)(DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD);
+    typedef void (__fastcall *Batch107)(DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD);
+    if (g_ru107)
+        ((Batch107)fn)(g_4728e_arg0,g_4728e_arg1,a3,a4,g_4728e_arg4,g_4728e_arg5,sverts_ptr,g_4728e_arg7);
+    else
+        ((Batch)fn)(g_4728e_arg0,g_4728e_arg1,a3,a4,g_4728e_arg4,g_4728e_arg5,sverts_ptr,g_4728e_arg7);
     g_suffix_draw = 0;
     g_saved_ebp = se;
     g_saved_ebp2 = se2;
@@ -2093,7 +2293,7 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
 
 __attribute__((used, noinline)) static DWORD msg_window_obj(void) {
     if (!g_exe) return 0;
-    DWORD o = *(DWORD*)(g_exe + 0xc6818c - 0x400000);
+    DWORD o = *(DWORD*)(g_exe + MSG_RVA);
     if (!o || o < 0x10000 || IsBadReadPtr((void*)(o + 0x110), 4)) return 0;
     return o;
 }
@@ -2130,14 +2330,67 @@ __attribute__((used)) static int g_msgst[16];
 __attribute__((used)) static int g_msgscenes_n = 0;
 __attribute__((used)) static DWORD g_first_active_scene = 0;
 
+/* Steam 4BA962 caches projection at +164 behind +160. The flare projector
+   4BB01D separately caches view-projection at +1A4 behind +161.
+   Never dereference old scene pointers on Reset. Invalidate each camera
+   on first use at the new size, before the engine projects or draws. */
+static DWORD refreshed_cameras[128];
+static unsigned refreshed_count;
+static void refresh_display_state(void) {
+    refreshed_count=0;
+    g_popobjs_n=0;
+    g_sfont=g_sfont_recs=0;
+    g_shipkeys_n=0;
+    g_band_hold=g_row_ticks=0;
+}
+
+static void refresh_camera(DWORD ctx) {
+    if (ctx<=0x10000 || !border_window) return;
+    for (unsigned i=0;i<refreshed_count;i++) if (refreshed_cameras[i]==ctx) return;
+    BYTE *valid=(BYTE*)(ctx+0x160);
+    if (IsBadReadPtr(valid,2) || valid[0]>1 || valid[1]>1) return;
+    valid[0]=valid[1]=0;
+    if (refreshed_count<ARRAYSIZE(refreshed_cameras)) refreshed_cameras[refreshed_count++]=ctx;
+}
+
+/* 52F118 prepares the scene, including CPU-projected flares. Waiting
+   until the render call at 52F15C leaves the first batch at the old aspect. */
+static void __thiscall prepare_scene(DWORD scene,DWORD flags) {
+    typedef void (__thiscall *Prepare)(DWORD,DWORD);
+    refresh_camera(*(DWORD*)(scene+0x40));
+    ((Prepare)HG(0x474d66,0x474d42))(scene,flags);
+}
+
+static int prepare_hooked;
+static void patch_scene_prepare(BYTE *exe) {
+    BYTE *call=exe+HG(0x12f118,0x12c7ef);
+    if (prepare_hooked || (DWORD)exe!=0x400000 ||
+        memcmp(call-3,"\x8b\x48\x7c",3) || !calls_target(call,HG(0x474d66,0x474d42))) return;
+    DWORD old,ignored,rel=(DWORD)prepare_scene-(DWORD)(call+5);
+    if (!VirtualProtect(call+1,4,PAGE_EXECUTE_READWRITE,&old)) return;
+    memcpy(call+1,&rel,4);
+    FlushInstructionCache(GetCurrentProcess(),call,5);
+    VirtualProtect(call+1,4,old,&ignored);
+    prepare_hooked=1;
+    log_line("== Camera: refresh projection and view-projection before scene preparation ==\n");
+}
+
 __attribute__((used, noinline)) static void scene_fix(DWORD sceneW) {
+    fx_end_world();
+    soft_invalidate();
     body_count = 0;
+    fx9_clear_tiles();
+    /* Install the return on the render thread, before this scene can reach it. */
+    if (fx_ready && !fx_resume && g_exe) fx_patch_return(g_exe);
+    fx_scene = fx_ready ? sceneW : 0;
+    fx_star = 0;
     if (!g_exe) return;
     DWORD o = msg_window_obj();
     int active = 0;
     if (o) active = *(DWORD*)(o + 0xe8) != 0;
     if (sceneW <= 0x10000 || IsBadReadPtr((void*)(sceneW + 0x40), 8)) return;
     DWORD ctx = *(DWORD*)(sceneW + 0x40);
+    if (!prepare_hooked) refresh_camera(ctx);
     DWORD sm = *(DWORD*)(sceneW + 0x7c);
     /* v60: track the current scene (for the ship-container detection
        in my_SetTransform) */
@@ -2148,12 +2401,11 @@ __attribute__((used, noinline)) static void scene_fix(DWORD sceneW) {
        +293.5 units = 240px @1080p. The STATIC models in the scene are
        compensated back in my_SetTransform; the v30 text/icon shifts are
        removed (they follow the projection). */
-    if (g_shift > 1.0f && g_ship_scene && sceneW == g_ship_scene &&
+    if (g_ship_scene && sceneW == g_ship_scene &&
         ctx > 0x10000 && !IsBadReadPtr((void*)(ctx + 0x60), 64)) {
         float* sv = (float*)(ctx + 0x60);
         if (sv[13] == 0.0f && sv[14] == 400.0f) {
-            float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
-            float units = g_shift * 1595.0f / (1.3589f * Wf * 0.5f);
+            float units = corner_compensation(1195.f);
             if (sv[12] != units) sv[12] = units;
         }
     }
@@ -2190,10 +2442,10 @@ __attribute__((used, noinline)) static void scene_fix(DWORD sceneW) {
     }
     else if (g_msgst[found] == 0) {
         g_msgst[found] = 2;
-        g_msgscenes_x[found] = view[12] + MSG_SCENE_SHIFT;
+        g_msgscenes_x[found] = view[12];
     }
-    if (g_msgst[found] == 2 && view[12] != g_msgscenes_x[found]) {
-        view[12] = g_msgscenes_x[found];
+    if (g_msgst[found] == 2) {
+        view[12] = g_msgscenes_x[found] + MSG_SCENE_SHIFT*hud_extension();
     }
 }
 
@@ -2215,21 +2467,21 @@ __attribute__((naked)) static void scene_render_stub(void) {
 }
 
 __attribute__((used, noinline)) static void patch_scene_hook(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x47523a - 0x400000);
+    patch_scene_prepare(exe);
+    BYTE* p = (BYTE*)exe + HG(0x7523a,0x75214);
     DWORD rel = (DWORD)((BYTE*)&scene_render_stub - (p + 5));
     if (p[0] == 0xE9 && *(DWORD*)(p + 1) == rel) return;
-    if (p[0] != 0x55 || p[1] != 0x8B || p[2] != 0xEC ||
-        p[3] != 0x81 || p[4] != 0xEC) {
+    if (memcmp(p,"\x55\x8b\xec\x81\xec\xe8\0\0\0\x56\x57",11)) {
         log_line("== message scene hook entry mismatch ==\n");
         return;
     }
-    g_scene_resume = 0x47523a + 11;
+    g_scene_resume = (DWORD)(p+11);
     DWORD oldp;
     VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
     p[0] = 0xE9;
     *(DWORD*)(p + 1) = rel;
     VirtualProtect(p, 5, oldp, &oldp);
-    log_line("== message-window scene hook installed (0x47523A) ==\n");
+    log_line("== message-window scene hook installed ==\n");
 }
 
 /* Steam SquadInfo, EmpireInfo and the bottom-right HUD share the panel FX
@@ -2239,11 +2491,11 @@ static int info_fx_anchor(DWORD frame) {
     for (int i=0;i<5;i++) {
         if (frame<0x10000 || frame>0x7ffe0000 || IsBadReadPtr((void*)frame,8)) return 0;
         DWORD ret=*(DWORD*)(frame+4), next=*(DWORD*)frame;
-        if (ret==0x6CDB15) {
+        if (ret==HG(0x6cdb15,0x6c2bc7)) {
             if (next<=frame || next>0x7ffe0000 || IsBadReadPtr((void*)next,8)) return 0;
             DWORD screen=*(DWORD*)(next+4);
-            if (screen==0x7096A2) return FX_INFO_PANEL;
-            if (screen!=0x766E6A) return 0;
+            if (screen==HG(0x7096a2,0x6feac8)) return FX_INFO_PANEL;
+            if (screen!=HG(0x766e6a,0x75b41d)) return 0;
             /* 6C4BB3 saves the FX object at [EBP-2334h]. Match the whole
                authored right rectangle, never an animated endpoint. */
             if (!IsBadReadPtr((void*)(frame-0x2334),4)) {
@@ -2255,25 +2507,95 @@ static int info_fx_anchor(DWORD frame) {
             }
             return FX_INFO_PANEL;
         }
-        if (next<=frame || ret<0x6C4919 || ret>0x6CC5B4) return 0;
+        if (next<=frame || ret<HG(0x6c4919,0x6b9a98) || ret>HG(0x6cc5b4,0x6c16a8)) return 0;
         frame=next;
     }
     return 0;
+}
+
+/* Loading%03d occupies 300x325 above the optional 300x100 hint panel.
+   The backing quad is submitted before the sprite and all its dependents.
+   Restore the layout locals here so the native bar and hint code can use
+   them directly. Init paints twice, so assign absolute positions. */
+static int loading_upscale(int w, int h) {
+    return w > 300 && h > 325 && 325LL*w == 300LL*h;
+}
+
+static void fit_loading_panel(DWORD quad, int init, float *v) {
+    if (IsBadReadPtr((void*)quad, 16)) return;
+    DWORD frame = *(DWORD*)quad;
+    DWORD depth = init ? HG(0x140,0x130) : 0x234;
+    if (frame <= quad || frame-quad < depth || IsBadReadPtr((void*)(frame-depth), depth)) return;
+    /* Check both native argument addresses before touching caller locals. */
+    /* 1.07's fastcall rectangle saves ECX/EDX in its own frame. */
+    if (g_ru107 && IsBadReadPtr((void*)(quad-0xc4),8)) return;
+    if (*(DWORD*)(quad+HG(8,-0xc0)) != frame-(init ? 0x84 : 0xf0) ||
+        *(DWORD*)(quad+HG(12,-0xc4)) != frame-(init ? 0x6c : 0xd8)) return;
+    DWORD screen = *(DWORD*)(frame-depth);
+    if (screen < 0x10000 || IsBadReadPtr((void*)screen, 0x78) || *(BYTE*)(screen+0x11)) return;
+    DWORD image = *(DWORD*)(screen+0x74);
+    if (image < 0x10000 || IsBadReadPtr((void*)image, 0x14)) return;
+    int w = *(int*)(image+12), h = *(int*)(image+16);
+    if (!loading_upscale(w,h)) return;
+    float sx = (v[5]-v[0])/w, sy = (v[11]-v[1])/h;
+    if (sx <= 0 || sy <= 0) return;
+    int x = (int)(250.0f + g_shift/sx);
+    int y = *(int*)(screen+12) == 0 ? 87 : 137;
+    if (init) {
+        *(int*)(frame-0x10) = x;
+        *(int*)(frame-0x14) = y;
+    } else {
+        *(int*)(frame-0x20) = x;
+        *(int*)(frame-0x2c) = y;
+        *(int*)(frame-0x10) = x+3;
+        *(int*)(frame-0x14) = y+325-15;
+        *(int*)(frame-0x28) = 300-5;
+    }
+    v[0] = v[15] = x*sx;
+    v[5] = v[10] = (x+300)*sx;
+    v[1] = v[6] = y*sy;
+    v[11] = v[16] = (y+325)*sy;
+}
+
+/* Keep info0 at its authored right anchor (520,0). Only the contents and
+   their hit area need the extra inset; it also applies at zero extension. */
+#define INFO_BACKGROUND_RET HG(0x77d512,0x7718b8)
+#define INFO_LEFT_SHIFT (HUD_MARGIN-1.f)
+static int top_info_owner(DWORD owner) {
+    return owner>=HG(0x77ae14,0x76f20f) && owner<=HG(0x77d5a2,0x771948);
+}
+
+static void place_top_info(float *v,DWORD count,int stride,int background) {
+    float scale=*(DWORD*)(g_exe+SCREEN_RVA+4)/600.f;
+    float dx=2.f*g_shift-(background ? 0.f : INFO_LEFT_SHIFT*scale);
+    float dy=background ? 0.f : HUD_MARGIN*scale;
+    for (DWORD i=0;i<count;i++,v+=stride) {
+        v[0]+=dx;
+        v[1]+=dy;
+    }
 }
 
 /* 471f6 = quad draw: centering shifts for the loading bar, quit strips,
    research containers and panel effects */
 
 __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DWORD stride) {
+    /* 0x77E4BA calls the shared helper with XYZ + diffuse, not HUD XYZRHW. */
+    ring_vertices=caller==HG(0x77e4bf,0x772840) && stride==16 && vcount==80 ? verts : 0;
+    if (ring_vertices) return;
     if (!verts || verts < 0x10000) return;
     if (IsBadReadPtr((void*)verts, 8)) return;
     /* owner = the ret into the quad renderer's caller (screen-level fn) */
     if (g_saved_ebp2 > 0x10000 && !IsBadReadPtr((void*)(g_saved_ebp2 + 4), 4)) {
         DWORD owner = *(DWORD*)(g_saved_ebp2 + 4);
+        if ((owner == HG(0x7177bf,0x70c907) || owner == HG(0x7181a7,0x70d2da)) && stride == 20 && vcount == 4 &&
+            !IsBadReadPtr((void*)verts, 80)) {
+            fit_loading_panel(g_saved_ebp2, owner == HG(0x7177bf,0x70c907), (float*)verts);
+            return;
+        }
         DWORD rva2 = owner - 0x400000;        /* v24.43: center the pre-menu loading bar (Start variant):
            FUN_00717BA5 fill (0x717F00) + remain (0x717F76) quads are
            authored at 254..547 in the 800-space -> shift by g_shift */
-        if (g_shift > 1.0f && (rva2 == 0x317F05 || rva2 == 0x317F7B) &&
+        if (g_shift > 1.0f && (rva2 == HG(0x317f05,0x30d042) || rva2 == HG(0x317f7b,0x30d0b3)) &&
             vcount <= 8 && !IsBadReadPtr((void*)verts, stride * vcount)) {
             float* qv = (float*)verts;
             int qf = (int)(stride / 4);
@@ -2296,12 +2618,12 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
            fade the screen behind the yes/no popup. Authored 800 design
            wide -> cover only 0..1440 at 16:9. Extend the right verts to
            the full screen width. */
-        if (g_shift > 1.0f && (rva2 == 0x3A5F85 || rva2 == 0x3A5FE7) &&
+        if (g_shift > 1.0f && (rva2 == HG(0x3a5f85,0x399cb4) || rva2 == HG(0x3a5fe7,0x399d11)) &&
             vcount <= 8 && !IsBadReadPtr((void*)verts, stride * vcount)) {
             float* qv = (float*)verts;
             int qf = (int)(stride / 4);
             if (qf < 3) qf = 5;
-            float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
+            float Wf = (float)*(DWORD*)(g_exe + SCREEN_RVA);
             DWORD i2;
             for (i2 = 0; i2 < vcount; i2++) {
                 float x = qv[i2 * qf];
@@ -2313,12 +2635,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
         /* center the left-authored UI containers drawn via the widget
            renderer (call site 0x541EF1):
            - research screen FUN_0075bfa3 (0x75BFA3..0x75D517) */
-        if (g_shift > 1.0f && caller == 0x541EF1) {
-            static const DWORD ranges[2] = { 0x75BFA3, 0x75D517 };
-            int hit = 0, r;
-            for (r = 0; r < 2; r += 2) {
-                if (owner >= ranges[r] && owner <= ranges[r + 1]) { hit = 1; break; }
-            }
+        if (g_shift > 1.0f && caller == HG(0x541ef1,0x53f2a8)) {
+            int hit = owner >= HG(0x75bfa3,0x750736) && owner <= HG(0x75d517,0x751c60);
             if (hit && vcount <= 32 && !IsBadReadPtr((void*)verts, stride * vcount)) {
                 float* qv = (float*)verts;
                 int qf = (int)(stride / 4);
@@ -2339,8 +2657,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
         }
         /* Center both direct brackets and split scan lines exactly once.
            The latter would otherwise take the BR shift below. */
-        if (caller==0x711D46 && vcount==2 && stride==0x14 &&
-            owner>=0x6C4919 && owner<=0x6CC5B4 &&
+        if (caller==HG(0x711d46,0x706ff5) && vcount==2 && stride==0x14 &&
+            owner>=HG(0x6c4919,0x6b9a98) && owner<=HG(0x6cc5b4,0x6c16a8) &&
             !IsBadReadPtr((void*)verts,2*0x14)) {
             int anchor=info_fx_anchor(g_saved_ebp2);
             if (anchor) {
@@ -2348,7 +2666,7 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
                 float dx=g_shift,dy=0;
                 if (anchor==FX_SQUAD_SHIP && g_exe) {
                     /* Right frame midpoint (641.5,316) -> ship (400,300). */
-                    float scale=*(DWORD*)(g_exe+0xc51280-0x400000)/600.f;
+                    float scale=*(DWORD*)(g_exe+SCREEN_RVA+4)/600.f;
                     dx-=(641.5f-400)*scale;
                     dy=(300-316)*scale;
                 }
@@ -2362,19 +2680,19 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
            471f6 call site 0x711D46) authored at design x ~603-872
            (bottom-right of the 800 box) but drawn UN-shifted. Anchor it
            to the 16:9 corner: the panel's authored right edge (793) must
-           land at W-7 (the original 4:3 margin).
+           land at the scaled corner margin.
            Shared split-line returns (rva2 0x2C4A2C/0x2C4A50) after
            the info screen exceptions above - other line users
            (e.g. the BL squad-panel capacity triangles at 0x37F9A4)
            must stay untouched. */
-        if (g_shift > 1.0f && caller == 0x711D46 && g_exe &&
-            (rva2 == 0x2C4A2C || rva2 == 0x2C4A50) &&
+        if (caller == HG(0x711d46,0x706ff5) && g_exe &&
+            (rva2 == HG(0x2c4a2c,0x2b9bab) || rva2 == HG(0x2c4a50,0x2b9bcf)) &&
             vcount >= 2 && vcount <= 64 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
-            float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
-            float Hf = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000);
+            float Wf = (float)*(DWORD*)(g_exe + SCREEN_RVA);
+            float Hf = (float)*(DWORD*)(g_exe + SCREEN_RVA+4);
             float sf = Hf / 600.0f;
-            float fxshift = Wf - 7.0f - 793.0f * sf;
+            float fxshift = Wf - (793.0f+HUD_MARGIN)*sf;
             float* qv = (float*)verts;
             int qf = (int)(stride / 4);
             if (qf < 3) qf = 5;
@@ -2390,7 +2708,7 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
            16:9 -> shift by g_shift. The version text (FUN_007d42f0,
            0x7d42f0..0x7d4994) is below the range and already shifts
            via the queue rule. */
-        if (g_shift > 1.0f && owner >= 0x7d527c && owner <= 0x7df406 &&
+        if (g_shift > 1.0f && tech_owner(owner) &&
             vcount > 0 && vcount <= 4096 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
             float* qv = (float*)verts;
@@ -2401,25 +2719,12 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
                 qv[i2 * qf] += g_shift;
             }
         }
-        /* v37: TR panel lines. FUN_00712c5e (TR production/stat bars,
-           called only from the TR fn FUN_0077ae14) delegates to
-           FUN_00711c0a -> the 471f6 call site is 0x711D46 and the
-           frame above it is FUN_00712c5e itself (owner = ret into it).
-           The panel anchors its RIGHT edge -> rshift. */
-        if (g_shift > 1.0f && caller == 0x711D46 && g_exe &&
-            owner >= 0x712c5e && owner <= 0x712da6 &&
-            vcount >= 2 && vcount <= 64 && stride >= 8 && stride <= 0x40 &&
+        /* Info production/stat bars go through 712C5E -> 711C0A. */
+        if (caller == HG(0x711d46,0x706ff5) && g_exe &&
+            owner >= HG(0x712c5e,0x707f0c) && owner <= HG(0x712da6,0x708052) &&
+            vcount >= 2 && vcount <= 64 && stride == 20 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
-            float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
-            float sf = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000) / 600.0f;
-            float rshift = Wf - 800.0f * sf;
-            float* qv = (float*)verts;
-            int qf = (int)(stride / 4);
-            if (qf < 3) qf = 5;
-            DWORD i2;
-            for (i2 = 0; i2 < vcount; i2++) {
-                qv[i2 * qf] += rshift;
-            }
+            place_top_info((float*)verts,vcount,5,0);
         }
         /* v36: progress bars. The research + planet production bars are
            drawn as a horizontal LINE (n=2) by FUN_00712755
@@ -2427,8 +2732,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
            screen) and FUN_0074d20c (planet production). They are
            authored in the 4:3 box -> +g_shift. The map-label caller
            (FUN_00780fa1 site 0x785449) must NEVER shift. */
-        if (g_shift > 1.0f && caller >= 0x712755 && caller <= 0x712984 &&
-            !(owner >= 0x780FA1 && owner <= 0x787958) &&
+        if (g_shift > 1.0f && caller >= HG(0x712755,0x707a05) && caller <= HG(0x712984,0x707c33) &&
+            !map_owner(owner) &&
             vcount > 0 && vcount <= 64 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
             float* qv = (float*)verts;
@@ -2444,7 +2749,7 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
            separators (n=2 line segments via FUN_00711c0a). Authored in
            the 800-space -> +g_shift (the row text already shifts via
            the queue rule). */
-        if (g_shift > 1.0f && owner >= 0x7ce33c && owner <= 0x7cef09 &&
+        if (g_shift > 1.0f && mp_owner(owner) &&
             vcount > 0 && vcount <= 256 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
             float* qv = (float*)verts;
@@ -2473,7 +2778,7 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
            frames above the helper: shift only when the MP screen fn
            (0x7CE33C..0x7CEF09) is in the chain and the map fn
            (0x780FA1..0x787958) is NOT. */
-        if (g_shift > 1.0f && caller >= 0x71A9E0 && caller <= 0x71AAA9 &&
+        if (g_shift > 1.0f && caller >= HG(0x71a9e0,0x70fa70) && caller <= HG(0x71aaa9,0x70fb42) &&
             vcount > 0 && vcount <= 16 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
             DWORD f = g_saved_ebp2;
@@ -2482,8 +2787,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
                 if (IsBadReadPtr((void*)f, 8)) break;
                 DWORD ret = *(DWORD*)(f + 4);
                 DWORD next = *(DWORD*)f;
-                if (ret >= 0x7CE33C && ret <= 0x7CEF09) mp = 1;
-                if (ret >= 0x780FA1 && ret <= 0x787958) map = 1;
+                if (mp_owner(ret)) mp = 1;
+                if (map_owner(ret)) map = 1;
                 if (next <= f) break;
                 f = next;
             }
@@ -2565,7 +2870,7 @@ static void font_metrics_scan(void) {
     {
         DWORD now = GetTickCount();
         if (g_fontscan_state == 1 && now - g_last_fontscan < 30000) return;
-        DWORD textobj = *(DWORD*)(g_exe + 0xc65d10 - 0x400000);
+        DWORD textobj = *(DWORD*)(g_exe + TEXT_RVA);
         if (!textobj || textobj < 0x10000 || IsBadReadPtr((void*)textobj, 0x10)) {
             if (g_fontscan_state == 0) g_fontscan_fails++;
             return;
@@ -2643,9 +2948,9 @@ static void font_metrics_scan(void) {
    cebp = the builder's (ecd6/efac) ebp; [cebp+8]/[cebp+0xC] = origin
    (design coords). Used for the cursor (origin-anchored). */
 static void scale_icon_quads(DWORD cebp, float* v, DWORD vcount, int fl, float f) {
-    float dw = *(float*)(g_exe + 0xc0a790 - 0x400000);
-    float sx = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000) / dw;
-    float sy = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000) / 600.0f;
+    float dw = *(float*)(g_exe + DESIGN_RVA);
+    float sx = (float)*(DWORD*)(g_exe + SCREEN_RVA) / dw;
+    float sy = (float)*(DWORD*)(g_exe + SCREEN_RVA+4) / 600.0f;
     float ox = *(float*)(cebp + 8) * sx;
     float oy = *(float*)(cebp + 12) * sy;
     DWORD i3;
@@ -2661,6 +2966,68 @@ static void scale_icon_at(float* v, DWORD vcount, int fl, float cx, float cy, fl
     for (i3 = 0; i3 < vcount; i3++) {
         v[i3 * fl] = cx + (v[i3 * fl] - cx) * f;
         v[i3 * fl + 1] = cy + (v[i3 * fl + 1] - cy) * f;
+    }
+}
+
+/* 44ECD6 submits one tile at a time. Use the shared image origin and
+   the builder's actual screen scales for every tile. */
+static void fit_ui_background(DWORD frame, float *v) {
+    if (frame < 0x10054 || IsBadReadPtr((void*)(frame-0x54), 0x64)) return;
+    DWORD ret = *(DWORD*)(frame+4);
+    int badge = ret==HG(0x77c90f,0x770cd0) || ret==HG(0x77b754,0x76fb2f) ||
+                ret==HG(0x77c532,0x7708f5) || ret==HG(0x77f3cc,0x773720) ||
+                ret==HG(0x77d2ee,0x7716a5);
+    int hud = badge || ret == INFO_BACKGROUND_RET;
+    int hint = ret == HG(0x717a28,0x70cb6d);
+    int init = ret == HG(0x717845,0x70c98a);
+    int start = ret == HG(0x717eb2,0x70cff1);
+    if (!hud && !hint && !init && !start && ret != HG(0x71822d,0x70d35d)) return;
+    DWORD image = *(DWORD*)(frame-0x54);
+    if (init || hint) {
+        /* Initial paint also serves ordinary loads and autosaves. */
+        DWORD parent = *(DWORD*)frame;
+        DWORD slot=parent-HG(0x140,0x130);
+        if (parent <= frame || IsBadReadPtr((void*)slot, 4)) return;
+        DWORD screen = *(DWORD*)slot;
+        if (screen < 0x10000 || IsBadReadPtr((void*)screen, 0x12) || *(int*)(screen+12) == 3) return;
+        start = *(BYTE*)(screen+0x11);
+        if (hint) {
+            if (!start || IsBadReadPtr((void*)screen, 0x88) || image != *(DWORD*)(screen+0x84)) return;
+            image = *(DWORD*)(screen+0x74); /* size of Start, not LoadPlusz */
+        }
+    }
+
+    if (image < 0x10000 || IsBadReadPtr((void*)image, 0x14)) return;
+    int w = *(int*)(image+0xC), h = *(int*)(image+0x10);
+    float sx = *(float*)(frame-4), sy = *(float*)(frame-8);
+    if (sx <= 0 || sy <= 0) return;
+    float ox = *(float*)(frame+8) * sx, oy = *(float*)(frame+12) * sy;
+    if (hud) {
+        /* Fit to the authored size before the panel's placement rules. */
+        int width = badge ? 24 : 279, height = badge ? 24 : 93;
+        if (w > width && h > height && (long long)w*height == (long long)h*width)
+            scale_icon_at(v, 4, 7, ox, oy, (float)width/w);
+        return;
+    }
+    if (!start) {
+        if (loading_upscale(w,h)) scale_icon_at(v, 4, 7, ox, oy, 300.0f/w);
+        return;
+    }
+    if (w != 1600 || h != 1200) return;
+    /* Init also draws the stock hint at the Start origin plus 325.
+       Correct its origin only, or its corner survives in the left margin. */
+    if (hint) {
+        for (int i=0; i<4; ++i) {
+            v[7*i] += g_shift-ox;
+            v[7*i+1] += 325.0f*sy-oy;
+        }
+        return;
+    }
+    /* Return double-resolution Start tiles to the centered 800x600
+       canvas used by the native progress bar and loading label. */
+    for (int i=0; i<4; ++i) {
+        v[7*i] = g_shift + (v[7*i]-ox)*0.5f;
+        v[7*i+1] = (v[7*i+1]-oy)*0.5f;
     }
 }
 
@@ -2699,9 +3066,9 @@ static int atlas_dims_from_ebp(DWORD ebp) {
     int cnt = *(int*)(atlas + 0x30);
     if (cpr < 1 || cpr > 64 || cw < 1 || cw > 512 || ch < 1 || ch > 512 ||
         cnt < 1 || cnt > 4096) return 0;
-    float dw = *(float*)(g_exe + 0xc0a790 - 0x400000);
-    float sx = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000) / dw;
-    float sy = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000) / 600.0f;
+    float dw = *(float*)(g_exe + DESIGN_RVA);
+    float sx = (float)*(DWORD*)(g_exe + SCREEN_RVA) / dw;
+    float sy = (float)*(DWORD*)(g_exe + SCREEN_RVA+4) / 600.0f;
     int rows = (cnt + cpr - 1) / cpr;
     g_icon_w = (float)(cpr * cw) * sx;
     g_icon_h = (float)(rows * ch) * sy;
@@ -2720,9 +3087,29 @@ __attribute__((used)) static void* g_rowh_real = (void*)0x004f21c2;
 __attribute__((used)) static float g_rowh_factor = ROW_FACTOR;__attribute__((used)) static DWORD g_rowh_caller_ret = 0;
 __attribute__((used)) static DWORD g_rowh_caller_edx = 0;
 
+/* 529D60 supplies the height used by both drawing and hit testing. */
+__attribute__((used,noinline)) static float display_row_height(DWORD *item,float scaled) {
+    BYTE *popup=(BYTE*)item[2];
+    if (!settings_owner(popup)) return scaled;
+    BYTE *parent=*(BYTE**)(popup+0x2c);
+    return parent[0x1c] ? SETTINGS_PITCH : (SETTINGS_PITCH+.5f)* *(float*)(g_exe+TEXT_RVA+0x24);
+}
+
+static DWORD popup_row_ret __attribute__((used))=0x529de9;
 __attribute__((used, naked)) static void rowh_scale_stub(void) {
     __asm__ volatile (
         "fmuls _g_rowh_factor\n"
+        "movl _popup_row_ret,%edx\n"
+        "cmpl %edx, _g_rowh_caller_ret\n"
+        "jne 1f\n"
+        "pushal\n"
+        "subl $4, %esp\n"
+        "fstps (%esp)\n"
+        "pushl -0x2c(%ebp)\n"
+        "call _display_row_height\n"
+        "addl $8, %esp\n"
+        "popal\n"
+        "1:\n"
         "movl _g_rowh_caller_edx, %edx\n"
         "jmp *_g_rowh_caller_ret\n"
     );
@@ -2739,20 +3126,20 @@ __attribute__((naked)) static void wrap_rowh_call(void) {
 }
 
 static void patch_rowh_sites(void* exe) {
-    static const DWORD sites[18] = {
+    static const DWORD shared[18] = {
         0x500e8d, 0x500ecb, 0x506ee4, 0x507ef3, 0x507f28, 0x517fde,
         0x51fad0, 0x520c0f, 0x521581, 0x522006, 0x529de4, 0x52d9d7,
         0x52da15, 0x718819, 0x73eeb3, 0x75e452, 0x75c69d, 0x7cee6b
     };
+    static const DWORD russian[18] = {
+        0x4ff5bb, 0x4ff5f9, 0x505748, 0x506a70, 0x506aa5, 0x5157df,
+        0x51d3ab, 0x51e4cf, 0x51ee31, 0x51f87d, 0x527577, 0x52b0f0,
+        0x52b12e, 0x70d940, 0x733935, 0x752b7e, 0x750e11, 0x7c235b
+    };
+    const DWORD *sites=HG(shared,russian);
     for (int i = 0; i < 18; i++) {
         BYTE* p = (BYTE*)exe + (sites[i] - 0x400000);
-        DWORD rel = (DWORD)((BYTE*)&wrap_rowh_call - (p + 5));
-        if (p[0] == 0xE8 && *(DWORD*)(p + 1) == rel) continue;
-        if (p[0] != 0xE8) continue;
-        DWORD oldp;
-        VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-        *(DWORD*)(p + 1) = rel;
-        VirtualProtect(p, 5, oldp, &oldp);
+        if (calls_target(p,(DWORD)g_rowh_real)) write_call(p,wrap_rowh_call);
     }
 }
 
@@ -2766,7 +3153,7 @@ __attribute__((used)) void setrect_probe(DWORD site, DWORD r) {
     (void)site;
     int x = *(int*)(r + 0);
     int w = *(int*)(r + 8);
-    int W = (int)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
+    int W = (int)*(DWORD*)(g_exe + SCREEN_RVA);
     if (g_shift > 1.0f && w > 100 && w < W - 10) {
         *(int*)(r + 0) = x + (int)g_shift;
     }
@@ -2797,23 +3184,13 @@ __attribute__((used, noinline)) static unsigned int techhit_c(DWORD node) {
         obj = *(DWORD*)slot;
     }
     if (!obj || obj < 0x10000 || IsBadReadPtr((void*)obj, 0x110)) return 0;
-    float x = *(float*)(g_exe + 0xc68030 - 0x400000);
-    float y = *(float*)(g_exe + 0xc68034 - 0x400000);
+    float x = *(float*)(g_exe + MOUSE_RVA);
+    float y = *(float*)(g_exe + MOUSE_RVA+4);
     float xy[2];
     xy[0] = x - g_tech_mouse_shift;
     xy[1] = y;
-    unsigned int r;
-    __asm__ volatile (
-        "movl %[o], %%ecx\n"
-        "leal %[p], %%eax\n"
-        "pushl %%eax\n"
-        "movl $0x009e15bc, %%eax\n"
-        "call *%%eax\n"
-        : "=a"(r)
-        : [o] "m"(obj), [p] "m"(xy[0])
-        : "ecx", "edx", "memory"
-    );
-    return r;
+    typedef unsigned int (__thiscall *HitTest)(DWORD,float*);
+    return ((HitTest)HG(0x9e15bc,0x9cfe5c))(obj,xy);
 }
 
 __attribute__((naked)) static void techhit_stub(void) {
@@ -2826,7 +3203,7 @@ __attribute__((naked)) static void techhit_stub(void) {
 }
 
 static void patch_techhit(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x7d7cb5 - 0x400000);
+    BYTE* p = (BYTE*)exe + HG(0x3d7cb5,0x3cb043);
     if (p[0] == 0xE9) return;
     if (p[0] != 0x55 || p[1] != 0x8B || p[2] != 0xEC) {
         return;
@@ -2837,20 +3214,21 @@ static void patch_techhit(void* exe) {
     p[0] = 0xE9;
     *(DWORD*)(p + 1) = rel;
     VirtualProtect(p, 5, oldp, &oldp);
-    log_line("== tech-tree node hit-test hooked (0x7D7CB5) ==\n");
+    log_line("== tech-tree node hit-test hooked ==\n");
 }
 
+/* 1.07 passes the viewport in ECX rather than on the stack. */
+__attribute__((naked)) static void wrap_setrect107(void) {
+    __asm__("pushal; pushl %ecx; pushl 36(%esp); call _setrect_probe; "
+            "addl $8,%esp; popal; jmp *_g_setrect_real");
+}
 static void patch_setrect_sites(void* exe) {
-    static const DWORD sites[5] = { 0x43cff9, 0x4474a2, 0x517996, 0x5208ee, 0x7ddf79 };
+    static const DWORD shared[5] = { 0x43cff9, 0x4474a2, 0x517996, 0x5208ee, 0x7ddf79 };
+    static const DWORD russian[5] = { 0x43d385, 0x447803, 0x51519e, 0x51e1b4, 0x7d1290 };
+    const DWORD *sites=HG(shared,russian);
     for (int i = 0; i < 5; i++) {
         BYTE* p = (BYTE*)exe + (sites[i] - 0x400000);
-        DWORD rel = (DWORD)((BYTE*)&wrap_setrect - (p + 5));
-        if (p[0] == 0xE8 && *(DWORD*)(p + 1) == rel) continue;
-        if (p[0] != 0xE8) continue;
-        DWORD oldp;
-        VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-        *(DWORD*)(p + 1) = rel;
-        VirtualProtect(p, 5, oldp, &oldp);
+        if (calls_target(p,(DWORD)g_setrect_real)) write_call(p,HG(wrap_setrect,wrap_setrect107));
     }
 }
 
@@ -2871,8 +3249,8 @@ static void patch_setrect_sites(void* exe) {
 
 static int grid_sx(int v) {
     if (!g_exe) return v;
-    int W = *(int*)(g_exe + 0xc5127c - 0x400000);
-    int H = *(int*)(g_exe + 0xc51280 - 0x400000);
+    int W = *(int*)(g_exe + SCREEN_RVA);
+    int H = *(int*)(g_exe + SCREEN_RVA+4);
     if (W <= 0 || H <= 0) return v;
     return (int)(((long long)v * 4 * H) / (3LL * W));
 }
@@ -2996,7 +3374,7 @@ __attribute__((naked)) static void grid_markb_stub(void) {
 }
 
 static void patch_grid_fns(void* exe) {
-    static const DWORD sites[3] = { 0x77ed6a, 0x77edde, 0x77ee70 };
+    const DWORD sites[]={HG(0x77ed6a,0x7730c5),HG(0x77edde,0x773139),HG(0x77ee70,0x7731cb)};
     static const void* stubs[3] = { &grid_mark_stub, &grid_markb_stub, &grid_check_stub };
     static int done = 0;
     for (int i = 0; i < 3; i++) {
@@ -3021,8 +3399,50 @@ static void patch_grid_fns(void* exe) {
     }
     if (!done) {
         done = 1;
-        log_line("== starmap label grid hooked (16:9 placement, x scaled by 4H/3W) ==\n");
+        log_line("== starmap label grid hooked ==\n");
     }
+}
+
+/* The HUD moves a single text widget, rebuilding its 20 #b# rows when a
+   line expires. Use the line advance already computed by 4F0A57, rather
+   than assuming the font is 14 units high or tracking individual strings. */
+static int fly_enabled;
+static volatile float fly_pitch __attribute__((used)) = 14.0f;
+static void fly_measure(DWORD frame) {
+    for (int depth=0; depth<8 && frame>=0x10000 && frame<0x7ffe0000; ++depth) {
+        if (IsBadReadPtr((void*)(frame-0x10),0x18)) return;
+        DWORD next=*(DWORD*)frame;
+        if (next<=frame || next>=0x7ffe0000) return;
+        if (*(DWORD*)(frame+4)==HG(0x4efae9,0x4eea65)) {
+            /* Parent is 4EF060: number of split lines and widget return. */
+            if (IsBadReadPtr((void*)(next-0x14),0x1c) || *(DWORD*)(next+4)!=HG(0x536cdc,0x5342c7)) return;
+            DWORD lines=*(DWORD*)(next-0x14);
+            float pitch=*(float*)(frame-0x10);
+            if (lines<20 || lines>21 || !(pitch>=8 && pitch<=24)) return;
+            fly_pitch=pitch;
+            return;
+        }
+        frame=next;
+    }
+}
+
+/* 780FA1 truncates the frame bounds to design units, but submits text at
+   the floating origin. Center Exo's common cap band (rows 8..35 of 48)
+   against the actual inner frame. Descenders keep their normal baseline. */
+static void align_map_label(DWORD owner,DWORD frame,float *v,DWORD count,DWORD stride) {
+    /* 1.07 uses the alternate text path and stock Cyrillic atlas. */
+    if (g_ru107 || (owner!=0x784cab && owner!=0x784e48 && owner!=0x784eb0)) return;
+    if (!g_exe || frame<0x10200 || stride!=28 || count<4 || count%4 ||
+        IsBadReadPtr((void*)(frame-0x1fc),12)) return;
+    int top=*(int*)(frame-0x1fc),bottom=*(int*)(frame-0x1f4);
+    if (top<0 || top>600 || bottom!=top+14) return;
+    float sy=*(DWORD*)(g_exe+SCREEN_RVA+4)/600.f;
+    float height=v[15]-v[1];
+    if (!(sy>0 && fabsf(height-13.f*sy)<0.01f && v[20]-v[6]==48.f/1024.f)) return;
+    float y=(top+7)*sy-height*(22.f/48.f);
+    float dy=y-v[1];
+    if (!(fabsf(dy)<=1.5f*sy)) return;
+    for (DWORD i=0;i<count;i++) v[i*7+1]+=dy;
 }
 
 /* 4728e = indexed quads (queue text + font-atlas icons).
@@ -3031,15 +3451,19 @@ static void patch_grid_fns(void* exe) {
    (FUN_0077efc8) and the settings popup rows (0x52A188/0x52A1FD with
    origin x > 500) never shift. */
 __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DWORD stride) {
+    soft_tag(caller,verts);
     if (!verts || verts < 0x10000) return;
     if (vcount < 1) return;
+    if (caller==HG(0x4e929f,0x4e85ab)) return; /* already projected */
     if (vcount > 4096) vcount = 4096;
     if (IsBadReadPtr((void*)verts, stride * vcount)) return;
     float* v = (float*)verts;
     int fl = (int)(stride / 4);
     if (fl < 3) fl = 7;
     DWORD rva = caller - 0x400000;
-    int is_queue = (rva >= 0x38670 && rva <= 0x398D0);
+    if (rva == HG(0x4ef9e,0x4f37d) && vcount == 4 && stride == 0x1C)
+        fit_ui_background(g_saved_ebp, v);
+    int is_queue = rva >= HG(0x38670,0x389fe) && rva <= HG(0x398d0,0x39c50);
     if (is_queue) {
         /* our own version-suffix text batch - no shift rules may touch
            it (its x is computed from the version text's final on-screen
@@ -3060,22 +3484,28 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
         }
         DWORD owner_frame = 0;
         DWORD owner = walk_owner_ret(&owner_frame);
+        int popup_rows = owner==HG(0x52a188,0x527916) || owner==HG(0x52a1fd,0x52798b);
+        if (settings_left>0 && popup_rows) {
+            settings_align_batch(v,vcount,fl,minx,maxx);
+            return;
+        }
         /* EntityName is centered on the projected TL miniature by 0x79D25B.
            0x536A0F saves the text widget's this at [EBP-0xD0]. Match the
            HUD's actual widget so other labels using this renderer still shift. */
         if (g_shift > 1.0f && g_exe && owner_frame &&
-            (owner == 0x536CDC || owner == 0x5374C8)) {
-            DWORD hud = *(DWORD*)(g_exe + 0xC68274 - 0x400000);
+            (owner == HG(0x536cdc,0x5342c7) || owner == HG(0x5374c8,0x5349df))) {
+            DWORD hud = *(DWORD*)(g_exe + HUD_RVA);
+            DWORD slot = owner_frame-HG(0xd0,0xd4);
             if (hud >= 0x10000 && !IsBadReadPtr((void*)hud, 0x4C) &&
-                !IsBadReadPtr((void*)(owner_frame - 0xD0), 4)) {
-                DWORD widget = *(DWORD*)(owner_frame - 0xD0);
+                !IsBadReadPtr((void*)slot, 4)) {
+                DWORD widget = *(DWORD*)slot;
                 if (widget && widget == *(DWORD*)(hud + 0x48)) return;
             }
         }
         /* tooltip popup text: drawn by FUN_00553274 (0x553274..0x553c20,
            the tooltip builder). The BOX never gets the centering shift,
            so the TEXT must not either. */
-        int is_tooltip = (owner >= 0x553274 && owner <= 0x553c20);
+        int is_tooltip = tooltip_owner(owner);
         /* v42: some dropdown popup lists are built through the tooltip
            system: their row TEXT arrives with a different direct owner
            (e.g. 0x536CDC = FUN_00536a0f) but the tooltip builder
@@ -3089,7 +3519,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
             DWORD chain[4];
             walk_owner_chain(chain, 4);
             for (int k = 0; k < 4; k++) {
-                if (chain[k] >= 0x553274 && chain[k] <= 0x553c20) {
+                if (tooltip_owner(chain[k])) {
                     chain_tip = 1;
                     break;
                 }
@@ -3098,7 +3528,8 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
         /* map labels: owner inside FUN_00780fa1 (0x780fa1..0x787958, the
            map/screen label renderer). Planet-screen text (FUN_00536a0f)
            shifts normally. */
-        int is_map = (owner >= 0x780FA1 && owner <= 0x787958);
+        int is_map = map_owner(owner);
+        if (is_map) align_map_label(owner,owner_frame,v,vcount,stride);
         /* BL squad-panel text: FUN_0077efc8 (0x77EFC8..0x780C82) positions
            the whole bottom-left squad panel in the centered design space
            -> a +g_shift would double-shift it. The whole renderer range
@@ -3107,26 +3538,25 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
         float ox = 0.0f;
         DWORD obj = 0;
         if (g_exe) {
-            obj = *(DWORD*)(g_exe + 0xc65d10 - 0x400000);
+            obj = *(DWORD*)(g_exe + TEXT_RVA);
             if (obj && !IsBadReadPtr((void*)obj, 0x40)) {
                 ox = *(float*)(obj + 0x24);
             }
         }
-        int squad_all = (owner >= 0x77EFC8 && owner <= 0x780C82);
-        int hud_centered = ((owner >= 0x77EFC8 && owner <= 0x780FA1) && ox > 100.0f) || squad_all;
+        int squad_all = owner >= HG(0x77efc8,0x773323) && owner <= HG(0x780c82,0x774eb7);
+        int hud_centered = (owner >= HG(0x77efc8,0x773323) && owner <= HG(0x780fa1,0x7751ba) && ox>100.f) || squad_all;
         /* v62: the BL panel "Max" capacity labels (owners 0x77FB2D/
            0x77FB87/0x77FBE1). The squad range skips the general shift
            so they stay at the authored left edge; the user wants them
            +10 physical px right (10*(Hf/1080) game px). */
-        int is_max_label = (owner == 0x77FB2D || owner == 0x77FB87 ||
-                            owner == 0x77FBE1);
+        int is_max_label = owner==HG(0x77fb2d,0x773da3) || owner==HG(0x77fb87,0x773dfd) ||
+                           owner==HG(0x77fbe1,0x773e57);
         /* option-popup rows: FUN_0052a0e0 draws its rows via two
            funnel calls (rets 0x52A188/0x52A1FD) and is called ONLY by
            the popup renderer FUN_00525e9e. The popup OBJECT's x is
            now centered by the clamp hook (v45) -> the rows draw at the
            centered position already; the general +g_shift must NEVER
            apply to them. */
-        int popup_rows = (owner == 0x52A188 || owner == 0x52A1FD);
         /* v55: NO special rule for the 0x536CDC planet-widget texts.
            The v50-v54 popup-bounds test was WRONG: the MP screen's own
            value texts (0x536CDC owner, scattered y) fell inside the
@@ -3146,11 +3576,9 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            exclusion is narrowed to ox 5..20 - any other text drawn
            by this renderer at a small origin (e.g. the Morale at
            ox~0) stays centered. */
-        int msg_fly = ((owner >= 0x536a0f && owner <= 0x5374f3) &&
+        int msg_fly = (widget_owner(owner) &&
                        ox >= 5.0f && ox <= 20.0f);
-        /* v31 TR panel: the top bar's text follows the bar to the
-           max-right corner (same shift as the icons). */
-        int tr_bar_text = (owner >= 0x77AE14 && owner <= 0x77D5A2);
+        if (fly_enabled && owner==HG(0x536cdc,0x5342c7) && ox==10.0f) fly_measure(g_saved_ebp);
         /* v30 REMOVED in v60: the BL ship-list text shift (owner 0x77F162)
            is superseded - the ship-panel scene view shift moves the ships
            and the names follow the projection; the old -g_shift would
@@ -3160,8 +3588,8 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            game centers them in the 4:3 box = design center 400). The
            squad exclusion below leaves them there -> center on 16:9. */
         if (g_shift > 1.0f && squad_all && minx >= 0.0f && maxx <= g_thresh) {
-            float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
-            float dwf = *(float*)(g_exe + 0xc0a790 - 0x400000);
+            float Wf = (float)*(DWORD*)(g_exe + SCREEN_RVA);
+            float dwf = *(float*)(g_exe + DESIGN_RVA);
             if (Wf > 0.0f && dwf > 0.0f) {
                 float d = Wf / dwf;
                 float desctr = (minx + maxx) * 0.5f / d;
@@ -3181,16 +3609,11 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
-        if (g_shift > 1.0f && tr_bar_text && minx >= 0.0f && maxx <= g_thresh) {
-            float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
-            float sf = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000) / 600.0f;
-            float rshift = Wf - 800.0f * sf;
-            for (i = 0; i < vcount; i++) {
-                v[i * fl] += rshift;
-            }
+        if (g_exe && top_info_owner(owner)) {
+            place_top_info(v,vcount,fl,0);
         }
-        else if (g_shift > 1.0f && is_max_label) {
-            float Hf = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000);
+        else if (g_exe && is_max_label) {
+            float Hf = (float)*(DWORD*)(g_exe + SCREEN_RVA+4);
             float mx = 10.0f * (Hf / 1080.0f);
             for (i = 0; i < vcount; i++) {
                 v[i * fl] += mx;
@@ -3218,11 +3641,11 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
             message arrived. 590 sits in the gap: nums <= 582, message
             texts >= 657. */
         if (g_shift > 1.0f && !msg_fly &&
-            owner >= 0x536a0f && owner <= 0x5374f3) {
+            widget_owner(owner)) {
             if (msg_window_active_grace()) {
-                float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
-                float Hf = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000);
-                float dw = *(float*)(g_exe + 0xc0a790 - 0x400000);
+                float Wf = (float)*(DWORD*)(g_exe + SCREEN_RVA);
+                float Hf = (float)*(DWORD*)(g_exe + SCREEN_RVA+4);
+                float dw = *(float*)(g_exe + DESIGN_RVA);
                 if (Wf > 0.0f && dw > 0.0f) {
                     float sy = Hf / 600.0f;
                     float dx1 = maxx / (Wf / dw);
@@ -3250,9 +3673,9 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            the authored x. The version text itself is never patched -
            we only measure it + draw the suffix next to it. */
         if (g_exe) {
-            float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
-            float Hf = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000);
-            float dw = *(float*)(g_exe + 0xc0a790 - 0x400000);
+            float Wf = (float)*(DWORD*)(g_exe + SCREEN_RVA);
+            float Hf = (float)*(DWORD*)(g_exe + SCREEN_RVA+4);
+            float dw = *(float*)(g_exe + DESIGN_RVA);
             if (Wf > 0.0f && dw > 0.0f && Hf > 0.0f) {
                 float sx = Wf / dw;
                 float sy = Hf / 600.0f;
@@ -3268,7 +3691,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
                 float dx0 = (mnx - g_shift) / sx;
                 float dy0 = mny / sy;
-                if (owner == 0x3D4870 ||
+                if (owner == HG(0x3d4870,0x7c7afa) ||
                     (dx0 >= 630.0f && dx0 <= 665.0f &&
                      dy0 >= 565.0f && dy0 <= 595.0f &&
                      (mxy - mny) < 60.0f * (Hf / 1080.0f) &&
@@ -3303,7 +3726,6 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                     }
                     if (ver_match) {
                         g_ver_maxx = mxx;
-                        g_ver_seen = 1;
                         ver_suffix_glyphs(v, vcount, fl, mny, mxy);
                     }
                 }
@@ -3322,7 +3744,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            asteroid-cloud sprite shares the draw signature but is
            rendered from the game view - the chain check keeps it
            untouched (user-verified absent in v38). */
-        if (rva == 0xEBDBB && vcount == 12) {
+        if (rva == HG(0xebdbb,0xeb036) && vcount == 12) {
             float mnx = 1e30f, mxx = -1e30f, mny = 1e30f, mxy = -1e30f;
             DWORD i;
             for (i = 0; i < vcount; i++) {
@@ -3339,7 +3761,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 walk_owner_chain(chain, 4);
                 int k, planet = 0;
                 for (k = 0; k < 4; k++) {
-                    if (chain[k] >= 0x74D20C && chain[k] <= 0x750E80) {
+                    if (planet_owner(chain[k])) {
                         planet = 1;
                         break;
                     }
@@ -3356,7 +3778,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            the TechTreeScreen methods as owners - shift by g_shift. */
         {
             DWORD ttown = walk_owner_ret(NULL);
-            if (g_shift > 1.0f && ttown >= 0x7d527c && ttown <= 0x7df406) {
+            if (g_shift > 1.0f && tech_owner(ttown)) {
                 DWORD i2;
                 for (i2 = 0; i2 < vcount; i2++) {
                     v[i2 * fl] += g_shift;
@@ -3373,7 +3795,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            single-glyph batch signature. */
         if (g_shift > 1.0f && vcount >= 4 && vcount <= 16 && stride == 0x1c) {
             DWORD cowner = walk_owner_ret(NULL);
-            if (cowner >= 0x5074C9 && cowner <= 0x507CF7) {
+            if (cowner >= HG(0x5074c9,0x5060db) && cowner <= HG(0x507cf7,0x506874)) {
                 float mnx = 1e30f, mxx = -1e30f;
                 DWORD i2;
                 for (i2 = 0; i2 < vcount; i2++) {
@@ -3395,18 +3817,18 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            FUN_005311b4 (scrollbar slider, 0x5311B4..0x5317D5).
            World/map icons (FUN_00780fa1) and the cursor stay; the map
            icons get SCALED (see above) but never shifted. */
-        if (rva >= 0x4ECD6 && rva <= 0x4F22A) {
+        if (rva >= HG(0x4ecd6,0x4f0d4) && rva <= HG(0x4f22a,0x4f61f)) {
             DWORD iowner = walk_owner_ret(NULL);
-            /* v24.43: center the "LOADING"/"SAVE"/"PROCESS" label images
-               (load.tga/process.tga/save.tga, 296x24) drawn at (252, y) in
-               the 800-space by FUN_00717243 (init, c==0: call 0x717AA2) and
-               FUN_00717BA5 (frame: 0x717FF8 Start variant, 0x71842B c==2,
-               0x7184BF c==1, 0x718566 c==0 popup) -> shift by g_shift */
+            /* 717243 paints both buffers before 717BA5 updates the panel.
+               Pair each 800-space label with its progress draw so no
+               unshifted pixels survive outside the panel. */
             if (g_shift > 1.0f && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 0x10), 8)) {
                 DWORD lret = *(DWORD*)(g_saved_ebp + 4) - 0x400000;
-                if (lret == 0x317AA7 || lret == 0x317FFD ||
-                    lret == 0x318430 || lret == 0x3184C4 || lret == 0x31856B) {
+                if (lret == HG(0x31797b,0x30cac0) || lret == HG(0x3184c4,0x30d5ea) ||
+                    lret == HG(0x3178e7,0x30ca2c) || lret == HG(0x318430,0x30d556) ||
+                    lret == HG(0x317aa7,0x30cbec) || lret == HG(0x31856b,0x30d692) ||
+                    lret == HG(0x317ffd,0x30d132)) {
                     DWORD i;
                     float mnx = 1e30f, mxx = -1e30f;
                     for (i = 0; i < vcount; i++) {
@@ -3427,7 +3849,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                thumbs lag 240px behind -> shift them too. */
             if (g_shift > 1.0f && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 4), 4) &&
-                *(DWORD*)(g_saved_ebp + 4) == 0x50DCF2) {
+                *(DWORD*)(g_saved_ebp + 4) == HG(0x50dcf2,0x50b510)) {
                 DWORD i;
                 for (i = 0; i < vcount; i++) {
                     v[i * fl] += g_shift;
@@ -3439,9 +3861,9 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                widgets (observed: the quit dialog box + Yes/No buttons;
                regular menu/HUD icons use other renderers), and they are
                authored in the 800-space -> shift left-box draws. */
-            if (g_shift > 1.0f && rva == 0x4EF9E && g_saved_ebp > 0x10000 &&
+            if (g_shift > 1.0f && rva == HG(0x4ef9e,0x4f37d) && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 4), 4) &&
-                *(DWORD*)(g_saved_ebp + 4) == 0x50F58D) {
+                *(DWORD*)(g_saved_ebp + 4) == HG(0x50f58d,0x50cd94)) {
                 DWORD i;
                 float mnx = 1e30f, mxx = -1e30f;
                 for (i = 0; i < vcount; i++) {
@@ -3469,24 +3891,24 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                the icon origin (design coords). Exact call-site checks
                only - no frame walking (a broad owner range caught
                unrelated draws, e.g. the scrollbar slider). */
-            if (rva == 0x4EF9E && g_saved_ebp > 0x10000 &&
+            if (rva == HG(0x4ef9e,0x4f37d) && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 0x10), 8)) {
                 DWORD eret = *(DWORD*)(g_saved_ebp + 4);
-                if (eret == 0x43520F || eret == 0x53137D ||
-                    eret == 0x780B24 || eret == 0x782DF9) {
-                    if (eret == 0x43520F) {
+                int map_icon=eret==HG(0x780b24,0x774d5a) || eret==HG(0x782df9,0x776fe0);
+                if (eret==HG(0x43520f,0x435690) || eret==HG(0x53137d,0x52ea13) || map_icon) {
+                    if (eret==HG(0x43520f,0x435690)) {
                         /* cursor: origin-anchored (tip stays at mouse) */
                         scale_icon_quads(g_saved_ebp, v, vcount, fl, g_cfg_cursor_scale);
                     }
-                    else if (eret == 0x780B24 || eret == 0x782DF9) {
+                    else if (map_icon) {
                         /* map icons: whole-icon centered scale. The atlas
                            (ecd6's ECX) = [g_saved_ebp-0x54]; multi-cell
                            icons scale about origin + half the atlas grid
                            so they shrink as one piece. */
                         if (atlas_dims_from_ebp(g_saved_ebp)) {
-                            float dw = *(float*)(g_exe + 0xc0a790 - 0x400000);
-                            float sx = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000) / dw;
-                            float sy = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000) / 600.0f;
+                            float dw = *(float*)(g_exe + DESIGN_RVA);
+                            float sx = (float)*(DWORD*)(g_exe + SCREEN_RVA) / dw;
+                            float sy = (float)*(DWORD*)(g_exe + SCREEN_RVA+4) / 600.0f;
                             float cx = *(float*)(g_saved_ebp + 8) * sx + g_icon_w * 0.5f;
                             float cy = *(float*)(g_saved_ebp + 12) * sy + g_icon_h * 0.5f;
                             scale_icon_at(v, vcount, fl, cx, cy, g_cfg_icon_scale);
@@ -3501,31 +3923,19 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                     }
                 }
             }
-            /* v31 TR panel: the empire top bar (FUN_0077ae14,
-               owners 0x77AE14..0x77D5A2) anchors its right edge
-               (authored 800 design = the 4:3 bar) to the screen's
-               right edge - the whole bar keeps its width and lands
-               at the max-right 16:9 corner. */
-            if (g_shift > 1.0f && iowner >= 0x77AE14 && iowner <= 0x77D5A2) {
-                float Wf = (float)*(DWORD*)(g_exe + 0xc5127c - 0x400000);
-                float sf = (float)*(DWORD*)(g_exe + 0xc51280 - 0x400000) / 600.0f;
-                float rshift = Wf - 800.0f * sf;
-                DWORD i;
-                for (i = 0; i < vcount; i++) {
-                    v[i * fl] += rshift;
-                }
-            }
-            int do_icon = ((iowner >= 0x74D20C && iowner <= 0x750E80) ||
-                           (iowner >= 0x5311B4 && iowner <= 0x5317D5) ||
+            if (g_exe && top_info_owner(iowner))
+                place_top_info(v,vcount,fl,iowner==INFO_BACKGROUND_RET);
+            int do_icon = (planet_owner(iowner) ||
+                           (iowner >= HG(0x5311b4,0x52e84b) && iowner <= HG(0x5317d5,0x52ee68)) ||
                            /* v42: MP setup screen (FUN_007ce33c +
                               FUN_007cec54, 0x7ce33c..0x7cef09): empire/team
                               icons of the player rows, authored in the
                               800-space */
-                           (iowner >= 0x7ce33c && iowner <= 0x7cef09) ||
+                           mp_owner(iowner) ||
                            /* v42: MP map-settings row (FUN_007c3968,
                               0x7c3968..0x7c4d7a, called from FUN_007b957a):
                               the 3 setting icons at design x 535/600/675 */
-                           (iowner >= 0x7c3968 && iowner <= 0x7c4d7a));
+                           (iowner >= HG(0x7c3968,0x7b71e2) && iowner <= HG(0x7c4d7a,0x7b85ca)));
             if (do_icon && g_shift > 1.0f) {
                 DWORD i;
                 float minx = 1e30f, maxx = -1e30f;
@@ -3541,13 +3951,13 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
-        else if (rva == 0x4F2D4 && g_saved_ebp > 0x10000) {
+        else if (rva == HG(0x4f2d4,0x4f691) && g_saved_ebp > 0x10000) {
             /* efac path (4728e call 0x44F2CF): the scrollbar slider's
                alt path (44f648 direct, ret 0x53140F).
                g_saved_ebp = efac's ebp; [g_saved_ebp] = 44f648's ebp. */
             DWORD cb = *(DWORD*)g_saved_ebp;
             if (cb > 0x10000 && !IsBadReadPtr((void*)(g_saved_ebp + 0x10), 8) &&
-                !IsBadReadPtr((void*)(cb + 4), 4) && *(DWORD*)(cb + 4) == 0x53140F) {
+                !IsBadReadPtr((void*)(cb + 4), 4) && *(DWORD*)(cb + 4) == HG(0x53140f,0x52eaa5)) {
                 scale_icon_center(v, vcount, fl, g_cfg_icon_scale);
                 if (g_shift > 1.0f) {
                     DWORD i2;
@@ -3568,7 +3978,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                FUN_0050f465 = 0x50F5E7): same centering as the ecd6 path */
             else if (g_shift > 1.0f && cb > 0x10000 &&
                      !IsBadReadPtr((void*)(g_saved_ebp + 0x10), 8) &&
-                     !IsBadReadPtr((void*)(cb + 4), 4) && *(DWORD*)(cb + 4) == 0x50F5E7) {
+                     !IsBadReadPtr((void*)(cb + 4), 4) && *(DWORD*)(cb + 4) == HG(0x50f5e7,0x50cdee)) {
                 DWORD i2;
                 float minx = 1e30f, maxx = -1e30f;
                 for (i2 = 0; i2 < vcount; i2++) {
@@ -3648,30 +4058,34 @@ __attribute__((naked)) static void quad_trace_4728e(void) {
     );
 }
 
+/* The 1.07 fastcall draws receive args 0/1 in ECX/EDX. After PUSHAD
+   the caller is at +32 and args 2..7 start at +36. Keep the registers
+   intact for the native spills immediately after the six-byte prologue. */
+__attribute__((naked)) static void plain107(void) {
+    __asm__("movl %ebp,_g_saved_ebp2; pushal; shll $1,%edx; "
+            "pushl 40(%esp); pushl %edx; pushl 44(%esp); pushl 44(%esp); "
+            "call _qlog_quad; addl $16,%esp; popal; "
+            "pushl %ebp; movl %esp,%ebp; subl $0x14,%esp; jmp *_g_471f6_resume");
+}
+
+__attribute__((naked)) static void indexed107(void) {
+    __asm__("movl %ebp,_g_saved_ebp; pushal; "
+            "movl %ecx,_g_4728e_arg0; movl %edx,_g_4728e_arg1; "
+            "movl 44(%esp),%eax; movl %eax,_g_4728e_arg4; "
+            "movl 48(%esp),%eax; movl %eax,_g_4728e_arg5; "
+            "movl 56(%esp),%eax; movl %eax,_g_4728e_arg7; "
+            "movl 40(%esp),%edx; shll $1,%edx; "
+            "pushl %eax; pushl %edx; pushl 60(%esp); pushl 44(%esp); "
+            "call _qlog_text; addl $16,%esp; popal; "
+            "pushl %ebp; movl %esp,%ebp; subl $0x14,%esp; jmp *_g_4728e_resume");
+}
+
 static void patch_quad_traces(void* exe) {
-    BYTE* p1 = (BYTE*)exe + (0x4471f6 - 0x400000);
-    BYTE* p2 = (BYTE*)exe + (0x44728e - 0x400000);
-    if (p1[0] != 0xE9) {
-        g_471f6_resume = 0x4471f6 + 6;
-        DWORD oldp;
-        VirtualProtect(p1, 5, PAGE_EXECUTE_READWRITE, &oldp);
-        p1[0] = 0xE9;
-        *(DWORD*)(p1 + 1) = (DWORD)((BYTE*)&quad_trace_471f6 - (p1 + 5));
-        VirtualProtect(p1, 5, oldp, &oldp);
-    }
-    if (p2[0] != 0xE9) {
-        g_4728e_resume = 0x44728e + 6;
-        DWORD oldp;
-        VirtualProtect(p2, 5, PAGE_EXECUTE_READWRITE, &oldp);
-        p2[0] = 0xE9;
-        *(DWORD*)(p2 + 1) = (DWORD)((BYTE*)&quad_trace_4728e - (p2 + 5));
-        VirtualProtect(p2, 5, oldp, &oldp);
-    }
-    static int once = 0;
-    if (!once) {
-        once = 1;
-        log_line("== quad draw tracers installed (0x4471F6 + 0x44728E) ==\n");
-    }
+    const BYTE frame[]={0x55,0x8b,0xec,0x83,0xec,HG(0x0c,0x14)};
+    g_471f6_resume=DRAW_PLAIN+6;
+    g_4728e_resume=DRAW_INDEXED+6;
+    patch_mid(exe,DRAW_PLAIN,HG(quad_trace_471f6,plain107),frame,sizeof(frame),"plain draw");
+    patch_mid(exe,DRAW_INDEXED,HG(quad_trace_4728e,indexed107),frame,sizeof(frame),"indexed draw");
 }
 
 /* ---- sound slider click-zone shift (v24.55) ----
@@ -3700,13 +4114,13 @@ __attribute__((naked)) static void slide_click_stub(void) {
 }
 
 static void patch_slide_click(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x50E3CE - 0x400000);
+    BYTE* p = (BYTE*)exe + HG(0x10e3ce,0x10bbe4);
     if (p[0] == 0xE9) return;
     if (p[0] != 0xDB || p[1] != 0x45 || p[2] != 0x14 ||
         p[3] != 0xD8 || p[4] != 0x65 || p[5] != 0xE8) {
         return;
     }
-    g_slide_resume = 0x50E3D4;
+    g_slide_resume = (DWORD)(p+6);
     DWORD rel = (DWORD)((BYTE*)&slide_click_stub - (p + 5));
     DWORD oldp;
     VirtualProtect(p, 6, PAGE_EXECUTE_READWRITE, &oldp);
@@ -3714,7 +4128,7 @@ static void patch_slide_click(void* exe) {
     *(DWORD*)(p + 1) = rel;
     p[5] = 0x90;
     VirtualProtect(p, 6, oldp, &oldp);
-    log_line("== slider click-zone patch installed (0x50E3CE) ==\n");
+    log_line("== slider click-zone patch installed ==\n");
 }
 
 
@@ -3722,30 +4136,12 @@ static void patch_slide_click(void* exe) {
 __attribute__((used)) static void* g_orig_pick = (void*)0x00551ca5;
 __attribute__((used)) static void* g_orig_box = (void*)0x006cc5d5;
 
-/* v67: the message window's Accept/Decline clickable areas. The
-   message screen's own strip = [[msg+8]+0x38] (the picker's ECX for
-   the message's hover/click checks). Its Ok row is a single span
-   (546..789 -> pick_span_kind 3, right-anchored, works), but the
-   Accept/Decline row is MULTI-SPAN (543..637 + 695..717) -> kind 0
-   (x -= g_pick_shift, the centered mapping) -> the clicks landed at
-   the un-shifted authored positions while the visuals are right-
-   anchored (user: clicking the Accept visual triggered Decline).
-   The strip identity overrides the kind: every row of the message
-   strip gets the right-anchored mapping (rawx >= 816.67 ->
-   x = rawx - 266.67, else dead - the old left place is rejected,
-   same as the kind-3 Ok rule).
-   LESSONS: the message screen's handlers + hit-test code live in the
-   game's runtime-protected region (base 0x722000, 4MB alloc - the
-   game decrypts/re-encrypts it around calls): entry-patching
-   0x723378/0x7234a1/0x722dd8 crashed at the resume (0x722DE3, AV).
-   The widget AREA objects ([widget+0x48]: +4=w +8=h +0xC=x +0x10=y,
-   vtable 0xB31CC0, e.g. Accept 543/271 94x24) are NOT the hit-test
-   source - shifting their x changed nothing. The strip pick is the
-   hit-test after all. */
-
+/* Match the message strip, not a widget AREA. OK and Accept/Decline use
+   different span counts but the same right anchor. Leave the protected
+   action handlers alone; patching their entries crashed at 0x722DE3. */
 __attribute__((used, noinline)) static DWORD msg_strip_get(void) {
     if (!g_exe) return 0;
-    DWORD msg = *(DWORD*)(g_exe + 0xc6818c - 0x400000);
+    DWORD msg = *(DWORD*)(g_exe + MSG_RVA);
     if (!msg || msg < 0x10000 || IsBadReadPtr((void*)(msg + 0x10), 4)) return 0;
     DWORD cfg = *(DWORD*)(msg + 8);
     if (!cfg || cfg < 0x10000 || IsBadReadPtr((void*)(cfg + 0x3c), 4)) return 0;
@@ -3754,52 +4150,12 @@ __attribute__((used, noinline)) static DWORD msg_strip_get(void) {
     return s;
 }
 
-static void patch_action_hooks(void* exe) {
-    /* REMOVED (v66 msg work): the accept/decline/ok handlers
-       (0x723378/0x7234a1/0x722dd8) live in the game's runtime-protected
-       code region (base 0x722000, 4MB) - entry-patching them crashed
-       the game at the resume address (0x722DE3, AV) because the game
-       decrypts/re-encrypts that region around each call. The hit-test
-       must be found elsewhere (data patches / call sites outside the
-       region). */
-    (void)exe;
-}
-
-/* ===== v63 clickable-area rules (FUN_00551ca5 strip picker, both
-   pick sites 0x54F035/0x53572B wrapped) =====
-   The v24.81 whole-line expansion is REMOVED (the row-span clamp +
-   the 0..799.5 box clamp made the whole y line clickable). The pick
-   x is now chosen by the strip row's SPAN SIGNATURE (pick_span_kind):
-   - kind 0 (menu strips, e.g. 49..777): x = rawx - g_pick_shift
-     (the v9 centering shift - menus draw centered).
-   - kind 1 (single full-width span 0..800 = the starmap HUD rows
-     incl. the TL/BL corner panels): x = rawx * g_world_scale
-     (800/designW = 0.75 @16:9; the v41 full-16:9 scale; the TL/BL
-     rows are full-width so their left clicks hit either way).
-    - kind 2 (multi-span rows >= 3 spans ending at ~800):
-       TR top bar: pick_top_x keeps the left column, Background
-         and right-anchored Info buttons selectable on the same row.
-       y >= 563.33 && rawx >= 955.56 (BR screenselect): the
-         user-calibrated zone x 1720..1920 y 1014..1080 mapped into
-         the panel's span via x = rawx - 218.05 (the v62 draw shift)
-         clamped to 678.5..799.5; the old place now falls through to
-         the world scale (the map objects there stay selectable).
-       else: x = rawx * g_world_scale (world objects, full 16:9).
-   User-verified 2026-10-17: TL + BL + TR + BR corner panels, the
-   main menu, and the starmap world selection all correct. */
-
-
-/* full-width strips (span 0..800, the starmap HUD rows) are authored
-   edge-to-edge: the -shift would kill their left 240px (where the
-   corner panels visually live). Such rows get NO shift; the centered
-   menu strips (e.g. 49..777) keep the normal -shift.
-   BR rows (screenselect) carry a 3-span signature (0-X,Y-678,Z-800):
-   the panel was moved +218.05 right at draw time (v62) - the pick
-   accepts only the visual region (rawx >= 800), the old place
-   (rawx 603..800) is rejected. */
+/* Classify a Prism strip row for both calls to 0x551CA5. Centered menus,
+   full-width world rows and right-anchored controls need different inverse
+   transforms. The widget-specific exceptions are in pick_expand_a. */
 __attribute__((used, noinline)) static int pick_span_kind(DWORD this_, float y) {
     if (!this_ || !g_exe || IsBadReadPtr((void*)this_, 0x40)) return 0;
-    float div = *(float*)(g_exe + 0xb2e418 - 0x400000);
+    float div = *(float*)(g_exe + HG(0x72e418,0x7193f8));
     if (div < 0.01f || div > 100000.0f) return 0;
     int count = *(int*)(this_ + 0x34);
     int row = (int)(y / div);
@@ -3838,9 +4194,9 @@ __attribute__((used, noinline)) static int pick_span_kind(DWORD this_, float y) 
    is unique to the TR strip. The TL alap column's TOP rows are ALSO
    kind 2 (multi-span) but must stay on the world-scale mapping -
    v84's purely geometric y<92.3 dead-zone killed them. */
-__attribute__((used, noinline)) static int row_is_tr(DWORD this_, float y) {
+static int row_has_span(DWORD this_, float y, unsigned left, unsigned right) {
     if (!this_ || !g_exe || IsBadReadPtr((void*)this_, 0x40)) return 0;
-    float div = *(float*)(g_exe + 0xb2e418 - 0x400000);
+    float div = *(float*)(g_exe + HG(0x72e418,0x7193f8));
     if (div < 0.01f || div > 100000.0f) return 0;
     int count = *(int*)(this_ + 0x34);
     int row = (int)(y / div);
@@ -3854,7 +4210,6 @@ __attribute__((used, noinline)) static int row_is_tr(DWORD this_, float y) {
     DWORD spanT = 0;
     if (mid && !IsBadReadPtr((void*)(mid + 4), 4)) spanT = *(DWORD*)(mid + 4);
     int steps = 0;
-    int tr = 0;
     while (idx != 0xffff && steps < 64) {
         if (!listBase || IsBadReadPtr((void*)(listBase + (DWORD)idx * 4), 4)) return 0;
         unsigned int entry = *(unsigned int*)(listBase + (DWORD)idx * 4);
@@ -3863,20 +4218,22 @@ __attribute__((used, noinline)) static int row_is_tr(DWORD this_, float y) {
         if (spanIdx == 0xffff || !spanT || IsBadReadPtr((void*)(spanT + (DWORD)spanIdx * 8), 8)) return 0;
         unsigned short smin = *(unsigned short*)(spanT + (DWORD)spanIdx * 8);
         unsigned short smax = *(unsigned short*)(spanT + (DWORD)spanIdx * 8 + 2);
-        if (smin == 523 && smax == 794) tr = 1;
+        if (smin==left && smax==right) return 1;
         idx = next;
         steps++;
     }
-    return tr;
+    return 0;
 }
 
-/* Starmap.inf: Background covers 0..800, Info owns [523,794).
-   Only the widget lookup needs a surrogate X in the extra space.
-   Keep it inside Background even where world scaling would hit Info;
-   the game still uses the real mouse coordinates for the destination. */
-static float pick_top_x(float rawx) {
-    float right = rawx - 2.0f * g_pick_shift;
-    if (right >= 523.0f) return right > 799.5f ? 799.5f : right;
+/* Starmap.inf: Info owns [523,794) x [5,94). Undo the draw offset only
+   inside that widget. Left-column and map clicks keep their original Y. */
+static float pick_top_x(float rawx,float *y) {
+    float right = rawx - 2.f*g_pick_shift + INFO_LEFT_SHIFT;
+    if (right>=523.f && right<794.f && *y>=5.f+HUD_MARGIN) {
+        *y-=HUD_MARGIN;
+        return right;
+    }
+    /* Keep the newly exposed margins on Background. */
     float x = rawx * g_world_scale;
     return x >= 523.0f ? 522.0f : x;
 }
@@ -3897,24 +4254,60 @@ __attribute__((used, noinline)) static void band_hold_update(float rawx) {
     }
 }
 
-__attribute__((used)) static float pick_expand_a(DWORD this_, DWORD cebp, float y, float rawx) {
-    (void)cebp;
-    int kind = pick_span_kind(this_, y);
+/* Starmap.inf: Screens and its expanded buttons occupy y=477..600.
+   Only adjust the HUD's own strip and only the local picker arguments.
+   The member buttons end at x=795. Their new left edge is 116 units
+   from the right (x=684 in 800-space); keep the old area on Background. */
+static int screen_select_pick(DWORD strip,float rawx,float *y,float *x) {
+    if (!strip || !g_exe || *y<477.f || *y>=600.f || rawx*g_world_scale<678.f) return 0;
+    DWORD hud=*(DWORD*)(g_exe+HUD_RVA);
+    if (hud<0x10000 || IsBadReadPtr((void*)hud,12)) return 0;
+    DWORD cfg=*(DWORD*)(hud+8);
+    if (cfg<0x10000 || IsBadReadPtr((void*)cfg,0x3c) || *(DWORD*)(cfg+0x38)!=strip) return 0;
+    float right=rawx-2.f*g_pick_shift;
+    const float left=684.f;
+    if (right<left) {
+        *x=677.f;
+    } else {
+        *x=fminf(678.f+right-left,794.5f);
+        *y-=BR_DY/1.8f;
+    }
+    return 1;
+}
+
+__attribute__((used)) static float pick_expand_a(DWORD this_, float *pick_y, float y, float rawx) {
     float x;
     band_hold_update(rawx);
+    if (screen_select_pick(this_,rawx,pick_y,&x)) return x;
+    int kind = pick_span_kind(this_, y);
     /* v67: the message screen's strip ([[msg+8]+0x38]) is right-anchored
        as a whole - its Accept/Decline row is multi-span (kind 0 would
        map it centered) while its Ok row is the kind-3 single span.
        The strip identity wins for every row. */
-    if (this_ && this_ == msg_strip_get()) {
-        x = (rawx >= 816.67f) ? rawx - 266.67f : 2000.0f;
-        return x;
+    float right=rawx-2.f*g_pick_shift;
+    if (g_pick_shift && this_ && this_ == msg_strip_get()) {
+        return right>=550.f ? right : 2000.f;
     }
+    /* BackButton is [678,795) x [569,591). Identify it on its middle
+       row even when the pointer is below the former bottom edge. */
+    if (y>=569.f && y<595.f && rawx*g_world_scale>=678.f &&
+        row_has_span(this_,580.f,678,795)) {
+        /* Bottom at 595; the fitted 31 px button spans ~17.4 design units. */
+        if (right<682.f || right>=795.f || y<(back_fitted ? 577.f : 572.f)) return 2000.f;
+        *pick_y=fmaxf(569.f,y-4.f);
+        return right;
+    }
+    /* The last five visible rows can be Background-only in the original
+       strip. Test the source row there, even when kind is not multi-span. */
+    if (y>=5.f && y<94.f+HUD_MARGIN &&
+        row_has_span(this_,y<94.f ? y : y-HUD_MARGIN,523,794))
+        return pick_top_x(rawx,pick_y);
+    if (!g_pick_shift) return rawx;
+    /* Back also has a single right-hand span. Prefer its exact match. */
+    if (kind==3) return right>=550.f ? right : 2000.f;
     if (kind == 2) {
-        if (y < 94.0f && row_is_tr(this_, y)) {
-            x = pick_top_x(rawx);
-        } else if (y >= 563.33f && rawx >= 955.56f) { /* BR: desired zone x 1720..1920 y 1014..1080 */
-            x = rawx - 218.05f;
+        if (y >= 563.33f && right >= 688.89f) { /* Last 111 design units. */
+            x = right + 48.62f;
             if (x > 799.5f) x = 799.5f;
             if (x < 678.5f) x = 678.5f;
         } else {
@@ -3922,22 +4315,11 @@ __attribute__((used)) static float pick_expand_a(DWORD this_, DWORD cebp, float 
         }
     } else if (kind == 1) {
         x = rawx * g_world_scale;
-    } else if (kind == 3) {
-        /* portrait message window buttons (spans 546..789): the v58
-           visuals are right-anchored (+240px) -> accept only the
-           visual region and map right-anchored */
-        x = (rawx >= 816.67f) ? rawx - 266.67f : 2000.0f;
     } else {
         x = rawx - g_pick_shift;
     }
     return x;
 }
-
-__attribute__((used)) static float pick_expand_b(DWORD this_, DWORD cebp, float y, float rawx) {
-    return pick_expand_a(this_, cebp, y, rawx);
-}
-
-
 
 __attribute__((naked)) static void wrap_pick_a(void) {
     __asm__ volatile (
@@ -3950,37 +4332,10 @@ __attribute__((naked)) static void wrap_pick_a(void) {
         "fstps 4(%esp)\n"              /* [S-12] = y */
         "pushl 0(%esp)\n"              /* push rawx ; S-20 */
         "pushl 8(%esp)\n"              /* push y ; S-24 */
-        "pushl 16(%esp)\n"             /* push ebp ; S-28 */
+        "leal 32(%esp), %eax\n"       /* address of original y at S+8 */
+        "pushl %eax\n"                /* S-28 */
         "pushl 24(%esp)\n"             /* push this ; S-32 */
-        "call _pick_expand_a\n"        /* (this, ebp, y, rawx) -> st0 */
-        "addl $16, %esp\n"             /* esp=S-16 */
-        "fstps 20(%esp)\n"             /* [S+4] (orig x slot) = x' */
-        "movl 12(%esp), %ecx\n"        /* ecx = this = [S-4] */
-        "pushl 12(%esp)\n"             /* push this ; S-20 */
-        "pushl 28(%esp)\n"             /* push y = [S+8] ; S-24 */
-        "pushl 28(%esp)\n"             /* push x' = [S+4] ; S-28 */
-        "call *_g_orig_pick\n"         /* FUN_00551ca5(ecx, x', y), ret 8 -> esp=S-20 */
-        "addl $12, %esp\n"             /* esp=S-8 */
-        "popl %ebp\n"                  /* esp=S-4 */
-        "popl %ecx\n"                  /* esp=S */
-        "ret $8\n"
-    );
-}
-
-__attribute__((naked)) static void wrap_pick_b(void) {
-    __asm__ volatile (
-        "pushl %ecx\n"                 /* [S-4]=this */
-        "pushl %ebp\n"                 /* [S-8]=caller ebp */
-        "flds 12(%esp)\n"              /* st0 = x = [S+4] */
-        "subl $8, %esp\n"              /* esp=S-16 */
-        "fstps 0(%esp)\n"              /* [S-16] = rawx */
-        "flds 24(%esp)\n"              /* st0 = y = [S+8] */
-        "fstps 4(%esp)\n"              /* [S-12] = y */
-        "pushl 0(%esp)\n"              /* push rawx ; S-20 */
-        "pushl 8(%esp)\n"              /* push y ; S-24 */
-        "pushl 16(%esp)\n"             /* push ebp ; S-28 */
-        "pushl 24(%esp)\n"             /* push this ; S-32 */
-        "call _pick_expand_b\n"        /* (this, ebp, y, rawx) -> st0 */
+        "call _pick_expand_a\n"        /* (this, &y, y, rawx) -> st0 */
         "addl $16, %esp\n"             /* esp=S-16 */
         "fstps 20(%esp)\n"             /* [S+4] (orig x slot) = x' */
         "movl 12(%esp), %ecx\n"        /* ecx = this = [S-4] */
@@ -4054,6 +4409,7 @@ __attribute__((naked)) static void wrap_rotation_rotate(void) {
    rotation setters zero the pitch target speed +0xdc at camera init -
    until one has run, the game is not in mouse-rotation mode). */
 __attribute__((used)) static void* g_rotation_entry_res = (void*)0x0078fb87;
+__attribute__((used)) static DWORD g_rotation_frame=0x8c;
 
 __attribute__((naked)) static void stub_rotation_entry(void) {
     __asm__ volatile (
@@ -4064,13 +4420,12 @@ __attribute__((naked)) static void stub_rotation_entry(void) {
         "popal\n"
         "pushl %ebp\n"                 /* recreate the replaced prologue */
         "movl %esp, %ebp\n"
-        "subl $0x8C, %esp\n"
+        "subl _g_rotation_frame, %esp\n"
         "jmp *_g_rotation_entry_res\n"
     );
 }
 
 static __attribute__((used, noinline)) void rotation_sens_entry(DWORD battle) {
-    if (!g_rotation_enabled) return;
     if (g_rotation_sens > 0.999f && g_rotation_sens < 1.001f) return;
     if (IsBadReadPtr((void*)(battle + 0x7647c), 1)) return;
     if (*(BYTE*)(battle + 0x7647c) != 0) return;   /* zoom mode: vanilla deltas */
@@ -4085,7 +4440,7 @@ static __attribute__((used, noinline)) void rotation_sens_entry(DWORD battle) {
     float sx = *(float*)(battle + 0x90);
     float sy = *(float*)(battle + 0x94);
     if (sx < 0.0f || sx > 4000.0f || sy < 0.0f || sy > 4000.0f) return;
-    DWORD drv = (DWORD)(*(int(*)())0x004f42fb)();
+    DWORD drv = (DWORD)(*(int(*)())HG(0x4f42fb,0x4f2da9))();
     if (!drv || IsBadReadPtr((void*)(drv + 0x2c), 8)) return;
     int ix = *(int*)(drv + 0x2c);
     int iy = *(int*)(drv + 0x30);
@@ -4102,74 +4457,29 @@ static __attribute__((used, noinline)) void rotation_sens_entry(DWORD battle) {
 static void patch_rotation_sens_entry(void* exe) {
     static int done = 0;
     if (done) return;
-    if (!g_rotation_enabled) return;
     if (g_rotation_sens > 0.999f && g_rotation_sens < 1.001f) { done = 1; return; } /* no-op */
-    BYTE* p = (BYTE*)exe + (0x78fb7e - 0x400000);
-    static const BYTE want[9] = {0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x8C, 0x00, 0x00, 0x00};
-    if (p[0] != 0xE9 && memcmp(p, want, 9) == 0) {
-        DWORD rel = (DWORD)((BYTE*)&stub_rotation_entry - (p + 5));
-        DWORD oldp;
-        VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-        p[0] = 0xE9;
-        *(DWORD*)(p + 1) = rel;
-        VirtualProtect(p, 5, oldp, &oldp);
-        log_line("== rotation-sens: handler entry 0x78FB7E wrapped (sens scaling) ==\n");
-    } else if (p[0] != 0xE9) {
-        log_line("== rotation-sens: 0x78FB7E bytes mismatch, skipped ==\n");
-    }
+    const BYTE want[]={0x55,0x8b,0xec,0x81,0xec,g_rotation_frame,0,0,0};
+    patch_mid(exe,HG(0x78fb7e,0x783c41),stub_rotation_entry,want,sizeof(want),"rotation-sens");
     done = 1;
 }
 
 static void patch_rotation_smooth(void* exe) {
     static int done = 0;
     if (done) return;
-    if (!g_rotation_enabled) return;         /* 0 = vanilla behavior, sites untouched */
-    static const BYTE want_pitch[5] = {0xE8, 0xB5, 0xDF, 0xEC, 0xFF}; /* 0x790052 -> 65E00C */
-    static const BYTE want_rot[5]   = {0xE8, 0xB4, 0xDD, 0xEC, 0xFF}; /* 0x7900BA -> 65DE73 */
-    int ok = 1;
-    {
-        BYTE* p = (BYTE*)exe + (0x790052 - 0x400000);
-        if (memcmp(p, want_pitch, 5) != 0) {
-            log_line("== rotation-boost: 0x790052 bytes mismatch, skipped ==\n");
-            ok = 0;
-        } else {
-            DWORD rel = (DWORD)((BYTE*)&wrap_rotation_pitch - (p + 5));
-            DWORD oldp;
-            VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-            *(DWORD*)(p + 1) = rel;
-            VirtualProtect(p, 5, oldp, &oldp);
-            log_line("== rotation-boost: pitch site 0x790052 wrapped ==\n");
-        }
-    }
-    {
-        BYTE* p = (BYTE*)exe + (0x7900BA - 0x400000);
-        if (memcmp(p, want_rot, 5) != 0) {
-            log_line("== rotation-boost: 0x7900BA bytes mismatch, skipped ==\n");
-            ok = 0;
-        } else {
-            DWORD rel = (DWORD)((BYTE*)&wrap_rotation_rotate - (p + 5));
-            DWORD oldp;
-            VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-            *(DWORD*)(p + 1) = rel;
-            VirtualProtect(p, 5, oldp, &oldp);
-            log_line("== rotation-boost: rotate site 0x7900BA wrapped ==\n");
-        }
-    }
-    if (ok) done = 1;
+    BYTE *pitch=(BYTE*)exe+HG(0x390052,0x3840ec), *rotate=(BYTE*)exe+HG(0x3900ba,0x38414f);
+    if (!calls_target(pitch,(DWORD)g_rotation_pitch_real) || !calls_target(rotate,(DWORD)g_rotation_rotate_real)) return;
+    done=write_call(pitch,wrap_rotation_pitch) && write_call(rotate,wrap_rotation_rotate);
+    if (done) log_line("== rotation-boost: pitch and rotate wrapped ==\n");
 }
 static void patch_call_site(void* exe, DWORD rva, void* wrapper, const char* name) {
     BYTE* p = (BYTE*)exe + rva;
-    if (p[0] != 0xE8) {
+    if (!calls_target(p,(DWORD)(wrapper==wrap_box ? g_orig_box : g_orig_pick))) {
         char buf[128];
         _snprintf(buf, sizeof(buf), "== %s site mismatch (byte 0x%02X) ==\n", name, p[0]);
         log_line(buf);
         return;
     }
-    DWORD rel = (DWORD)((BYTE*)wrapper - (p + 5));
-    DWORD oldp;
-    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-    *(DWORD*)(p + 1) = rel;
-    VirtualProtect(p, 5, oldp, &oldp);
+    if (!write_call(p,wrapper)) return;
     {
         char buf[128];
         _snprintf(buf, sizeof(buf), "== call site %s patched ==\n", name);
@@ -4181,867 +4491,150 @@ static void patch_pick_sites(void* exe) {
     static int done = 0;
     if (done) return;
     done = 1;
-    patch_call_site(exe, 0x54F035 - 0x400000, &wrap_pick_a, "pickA 0x54F035");
-    patch_call_site(exe, 0x53572B - 0x400000, &wrap_pick_b, "pickB 0x53572B");
-    patch_call_site(exe, 0x6CDA1F - 0x400000, &wrap_box, "boxhit 0x6CDA1F");
+    patch_call_site(exe,HG(0x14f035,0x14b8ed),wrap_pick_a,"pickA");
+    patch_call_site(exe,HG(0x13572b,0x132d22),wrap_pick_a,"pickB");
+    patch_call_site(exe,HG(0x2cda1f,0x2c2add),wrap_box,"boxhit");
 }
 
-/* ================= QoL: AI players 0-7 (skirmish/setup extension) =================
-   v59 merge: enables picking 0-7 AI players in the scenario/skirmish setup
-   (the vanilla hardcodes 0-3). Gated by hghook.ini [QoL] AIPlayersExtensionEnabled
-   (1 = on, default; 0 = vanilla behavior - pair with the original Start.inf).
-   Pairs with the modded Inf\Prism\Start.inf ([AiPlayersPopup] rows 0-7).
-   Behavior-only: the research/diagnostics live in hghook_ai.c and the
-   AI_PLAYERS.md diary (milestone v3, user-verified: 7 AIs play, an AI can
-   take the former player slot, the editing row live-updates, the yellow
-   highlight follows the click).
-   Patch inventory:
-   - force-render 0x7c4711: always run the table render branch
-   - addrow-bound 0x7cc75e: after every rebuild remove rows count+1..8
-   - clamp sites 1-10: aiStack[count] reads overflow the 3-triple arrays
-     when count > 3 -> clamp the index to 0 (the arrays are only ever
-     zero-initialized, so index 0 is semantically identical)
-   - hdr-live 0x7c3c99: the editing row above the table copies the SELECTED
-     vector row's idx/team/race live (sites 0x7c3cbb/0x7c3cdd are skipped)
-   - yellow-sel 0x7c4a3f + auto-select 0x7c49ba: the yellow text follows
-     the CLICK selection (the vanilla's id-based flag made "AI ID 1" yellow
-     permanently because the mod's rows carry id = i)
-   - fixrow 0x7cc609: built AI rows get idx/team/race from the map cfg
-     slots (preserving popup edits by position), +0x98 id = i, +0x1cc = 0
-   - edit-prop 0x7beb90: team/empire/race popup edits land in the clicked
-     row + the rebuild command row stays active
-   - claim0/claim1/claimcap 0x7be194/0x7be415/0x7be37d: slot-0 reserve,
-     count recompute, triple-write cap for counts > 3
-   - start-force 0x7bf88d: NOP the valid() gate in the start handler
-   - aimark 0x7c8347: row-based AI marking at launch (covers 0-7, never
-     marks the human; replaces the vanilla 3-triple loop)
-   - d1ef2 flag: level changes invalidate the fixrow preserve
-================================================================================= */
-
-static int qol_rd(DWORD p, DWORD* v) {    if (!p || p < 0x10000 || p > 0x7FFE0000) return 0;
-    if (IsBadReadPtr((void*)p, 4)) return 0;
-    *v = *(DWORD*)p;
-    return 1;
+/* 714A4C has already integrated 15 * elapsed seconds into HUD+1E4h.
+   EAX and ECX both hold the HUD. Carry the sub-row remainder through the
+   stock queue shift instead of snapping every visible line back to zero. */
+static DWORD fly_shift __attribute__((used))=0x714a81;
+static DWORD fly_wait __attribute__((used))=0x714b28;
+__attribute__((naked,noinline)) static void fly_roll(void) {
+    __asm__ volatile(
+        "flds 0x1e4(%eax)\n"
+        "fcoms _fly_pitch\n"
+        "fnstsw %ax\n"
+        "andl $0x4100,%eax\n"
+        "jnz 1f\n"
+        "fsubs _fly_pitch\n"
+        "fstps 0x1e4(%ecx)\n"
+        "jmp *_fly_shift\n"
+        "1: fstp %st(0)\n"
+        "jmp *_fly_wait\n");
 }
 
-/* ---- the map cfg object for the current level (screen+0xab0 map -> obj) ---- */
-static DWORD qol_find_cfg_obj(DWORD screen) {
-    DWORD cfg = 0;
-    if (!qol_rd(screen + 0xab0, &cfg) || !cfg || cfg < 0x10000 || cfg > 0x7FFE0000) return 0;
-    DWORD arr = 0, cnt = 0;
-    qol_rd(cfg, &arr); qol_rd(cfg + 8, &cnt);
-    if (!arr || cnt > 16 || arr < 0x10000 || arr > 0x7FFE0000) return 0;
-    DWORD src = 0;
-    qol_rd(screen + 0xab4, &src);
-    for (DWORD i = 0; i < cnt; i++) {
-        DWORD v = 0;
-        if (!qol_rd(arr + i * 4, &v) || !v) continue;
-        DWORD np = 0;
-        qol_rd(v + 8, &np);
-        if (np && np == src) return v;
+static int fly_site_ok(const BYTE *exe) {
+    if (g_ru107) {
+        static const BYTE update107[]={
+            0xd9,5,0x9c,0x17,0xb2,0,0xd8,0x4d,0xe8,0x8b,0x8d,0x18,0xff,0xff,0xff,
+            0xd8,0x81,0xe4,1,0,0,0x8b,0x95,0x18,0xff,0xff,0xff,0xd9,0x9a,0xe4,1,0,0,
+            0x8b,0x85,0x18,0xff,0xff,0xff,0xd9,0x80,0xe4,1,0,0,0xd8,0x1d,0x58,0x5b,0xb2,0,
+            0xdf,0xe0,0xf6,0xc4,0x41,0x0f,0x85,0xb7,0,0,0,0x8b,0x8d,0x18,0xff,0xff,0xff,
+            0xc7,0x81,0xe4,1,0,0,0,0,0,0,0x33,0xd2,0x85,0xd2};
+        return !memcmp(exe+0x309c17,update107,sizeof(update107)) && !memcmp(exe+0x309d0c,"\xeb\x11",2) &&
+               !memcmp(exe+0xeea60,"\xe8\xfb\x0e\0\0",5);
     }
-    for (DWORD i = 0; i < cnt; i++) {
-        DWORD v = 0;
-        if (!qol_rd(arr + i * 4, &v) || !v) continue;
-        DWORD np = 0;
-        qol_rd(v + 8, &np);
-        if (np && src && np >= 0x10000 && src >= 0x10000 &&
-            !IsBadReadPtr((void*)np, 2) && !IsBadReadPtr((void*)src, 2) &&
-            _stricmp((const char*)np, (const char*)src) == 0) return v;
-    }
-    return 0;
+    static const BYTE update[]={
+        0xd9,0x05,0xbc,0x67,0xb3,0,0xd8,0x4d,0xe8,0x8b,0x8d,0x18,0xff,0xff,0xff,
+        0xd8,0x81,0xe4,1,0,0,0x8b,0x95,0x18,0xff,0xff,0xff,0xd9,0x9a,0xe4,1,0,0,
+        0x8b,0x85,0x18,0xff,0xff,0xff,0xd9,0x80,0xe4,1,0,0,0xd8,0x1d,0x78,0xab,0xb3,0,
+        0xdf,0xe0,0x25,0,0x41,0,0,0x0f,0x85,0xb7,0,0,0,0x8b,0x8d,0x18,0xff,0xff,0xff,
+        0xc7,0x81,0xe4,1,0,0,0,0,0,0,0x33,0xd2,0x85,0xd2};
+    return !memcmp(exe+0x314a31,update,sizeof(update)) && !memcmp(exe+0x314b28,"\xeb\x11",2) &&
+           !memcmp(exe+0xefae4,"\xe8\x6e\x0f\x00\x00",5);
 }
 
-/* ---- level-change flag: FUN_007d1ef2 (the full table rebuild) marks a new
-   level so fixrow drops the preserve and rebuilds from the map cfg ---- */
-__attribute__((used)) static int g_qol_level_changed = 0;
-__attribute__((naked)) static void qol_d1ef2(void) {
-    __asm__ volatile (
-        "movl $1, _g_qol_level_changed\n"
-        "pushl %ebp\n"            /* 55 8B EC 6A FF */
-        "movl %esp, %ebp\n"
-        "pushl $-1\n"
-        "jmp *_g_qol_res_d1ef2\n"
-    );
-}
-__attribute__((used)) static DWORD g_qol_res_d1ef2 = 0x7d1ef7;
+#include "graphics_quality.inc"
+#include "lobby_transfer.inc"
+#include "cinematic.inc"
 
-static void patch_qol_d1ef2(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x7d1ef2 - 0x400000);
-    static const BYTE want[5] = {0x55, 0x8B, 0xEC, 0x6A, 0xFF};
-    if (p[0] == 0xE9) return;
-    if (memcmp(p, want, 5) != 0) {
-        log_line("== qol d1ef2 bytes mismatch ==\n");
+/* Both the Screenshot shortcut and the extra Print Screen poll call this
+   no-argument HUD method. Return before the TGA filename scan and readback. */
+static void disable_native_screenshot(BYTE *exe) {
+    if (!hg_loi(exe)) return;
+    BYTE *entry=exe+HG(0x3a2c59,0x396a44);
+    DWORD old,unused;
+    if (memcmp(entry,"\x55\x8b\xec\x6a\xff\x68",6) ||
+        memcmp(entry+6,HG("\x85\xf9\xaf\x00","\x10\xb0\xae\x00"),4) ||
+        memcmp(entry+0x3b,HG("\x68\xa4\xe4\xc2\x00","\x68\xa4\x7a\xc1\x00"),5) ||
+        memcmp(exe+HG(0x82e4a4,0x817aa4),"screenshots/Haegemonia_%03d.tga",32) ||
+        memcmp(exe+HG(0x3a2d30,0x396b09),"\x8b\xe5\x5d\xc3",4) ||
+        !VirtualProtect(entry,1,PAGE_EXECUTE_READWRITE,&old)) {
+        log_line("Native screenshot: could not disable TGA capture\n");
         return;
     }
-    DWORD rel = (DWORD)((BYTE*)&qol_d1ef2 - (p + 5));
-    DWORD oldp;
-    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xE9;
-    *(DWORD*)(p + 1) = rel;
-    VirtualProtect(p, 5, oldp, &oldp);
-    log_line("== qol d1ef2 flag patched (0x7d1ef2) ==\n");
+    *entry=0xc3;
+    FlushInstructionCache(GetCurrentProcess(),entry,1);
+    VirtualProtect(entry,1,old,&unused);
+    log_line("Native screenshot: TGA capture disabled\n");
 }
 
-/* ---- mid-function patch helper (5-byte jmp over the verified bytes) ---- */
-static void patch_mid(void* exe, DWORD va, void* stub, const BYTE* want, int len, const char* name) {    BYTE* p = (BYTE*)exe + (va - 0x400000);
-    if (p[0] == 0xE9) return;
-    if (memcmp(p, want, len) != 0) {
-        char buf[160];
-        _snprintf(buf, sizeof(buf), "== midpatch %s bytes mismatch ==\n", name);
-        log_line(buf);
-        return;
+/* The session log is reset at launch. Keep unhandled exceptions in a
+   separate append-only file beside the game. Don't take the normal logger
+   lock in the filter: a faulting thread may already own it. */
+static HANDLE crash_log=INVALID_HANDLE_VALUE;
+static DWORD crash_core,crash_module,crash_revision;
+static volatile LONG crash_active;
+
+static void open_crash_log(void) {
+    char path[MAX_PATH];
+    if (game_file(path,"hghook-crash.log"))
+        crash_log=CreateFileA(path,FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,
+                              OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
+    log_line(crash_log==INVALID_HANDLE_VALUE ? "Crash log unavailable\n" : "Crash log: hghook-crash.log (append)\n");
+}
+
+static void crash_write(const char *text) {
+    DWORD written;
+    if (crash_log!=INVALID_HANDLE_VALUE)
+        WriteFile(crash_log,text,(DWORD)strlen(text),&written,NULL);
+}
+
+/* Worker only, after early startup. Never unload a
+   successful module: installed game callbacks point into it until exit. */
+static const NxRemaster *load_remaster(int new_ini) {
+    char path[MAX_PATH];
+    if (!hg_loi(g_exe) || !g_cfg_path[0] ||
+        !game_file(path,NX_REMASTER_DLL)) return NULL;
+    if (GetFileAttributesA(path)==INVALID_FILE_ATTRIBUTES && GetLastError()==ERROR_FILE_NOT_FOUND) {
+        log_line("== Base only: " NX_REMASTER_DLL " absent ==\n");
+        return NULL;
     }
-    DWORD rel = (DWORD)((BYTE*)stub - (p + 5));
-    DWORD oldp;
-    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xE9;
-    *(DWORD*)(p + 1) = rel;
-    VirtualProtect(p, 5, oldp, &oldp);
-    char b2[128];
-    _snprintf(b2, sizeof(b2), "== midpatch %s installed (0x%X) ==\n", name, va);
-    log_line(b2);
-}
-
-static void patch_clamp_site(void* exe, DWORD va, void* stub, const BYTE* want, int len, const char* name) {
-    BYTE* p = (BYTE*)exe + (va - 0x400000);
-    if (p[0] == 0xE9) return;
-    if (memcmp(p, want, len) != 0) {
-        char buf[128];
-        _snprintf(buf, sizeof(buf), "== clamp %s bytes mismatch ==\n", name);
-        log_line(buf);
-        return;
+    HMODULE module=LoadLibraryExA(path,NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module) {
+        DWORD error=GetLastError();
+        char msg[128];
+        snprintf(msg,sizeof(msg),"== Base only: cannot load " NX_REMASTER_DLL " (error %lu) ==\n",error);
+        log_line(msg);
+        return NULL;
     }
-    DWORD rel = (DWORD)((BYTE*)stub - (p + 5));
-    DWORD oldp;
-    VirtualProtect(p, len, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xE9;
-    *(DWORD*)(p + 1) = rel;
-    for (int i = 5; i < len; i++) p[i] = 0x90;
-    VirtualProtect(p, len, oldp, &oldp);
-    char buf[128];
-    _snprintf(buf, sizeof(buf), "== clamp %s patched (0x%X) ==\n", name, va);
-    log_line(buf);
-}
-
-/* ---- force FUN_007c3968's render branch: 0x7c4711 jne 0x7c4872 -> jmp ---- */
-static void patch_force_render(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x7c4711 - 0x400000);
-    static const BYTE want[6] = {0x0F, 0x85, 0x5B, 0x01, 0x00, 0x00};
-    if (p[0] == 0xE9) return;
-    if (memcmp(p, want, 6) != 0) {
-        log_line("== force-render bytes mismatch ==\n");
-        return;
-    }
-    DWORD oldp;
-    VirtualProtect(p, 6, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xE9;
-    p[1] = 0x5C;
-    p[2] = 0x01;
-    p[3] = 0x00;
-    p[4] = 0x00;
-    p[5] = 0x90;
-    VirtualProtect(p, 6, oldp, &oldp);
-    log_line("== force-render patched (0x7c4711) ==\n");
-}
-
-/* ---- addE loop bound in FUN_007cb3f4 (0x7cc75e): the vanilla bound of 3
-   left stale rows "AI ID count+1..8" behind; bound = 8 removes them all ---- */
-__attribute__((used)) static DWORD g_bound_body = 0x7cc76b;
-__attribute__((used)) static DWORD g_bound_exit = 0x7cc820;
-__attribute__((naked)) static void bound_stub(void) {
-    __asm__ volatile (
-        "cmpl $8, -0x428(%ebp)\n"    /* i < 8: remove rows i+1 = count+1..8 */
-        "jl 1f\n"
-        "jmp *_g_bound_exit\n"
-        "1:\n"
-        "jmp *_g_bound_body\n"
-    );
-}
-
-static void patch_addrow_bound(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x7cc75e - 0x400000);
-    static const BYTE want[7] = {0x83, 0xBD, 0xD8, 0xFB, 0xFF, 0xFF, 0x03};
-    if (p[0] == 0xE9) return;
-    if (memcmp(p, want, 7) != 0) {
-        log_line("== addrow-bound bytes mismatch ==\n");
-        return;
-    }
-    DWORD oldp;
-    VirtualProtect(p, 7, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xE9;
-    *(DWORD*)(p + 1) = (DWORD)((BYTE*)&bound_stub - (p + 5));
-    p[5] = 0x90;
-    p[6] = 0x90;
-    VirtualProtect(p, 7, oldp, &oldp);
-    /* NOP the now-redundant jge at 0x7cc765 */
-    BYTE* q = (BYTE*)exe + (0x7cc765 - 0x400000);
-    VirtualProtect(q, 6, PAGE_EXECUTE_READWRITE, &oldp);
-    for (int i = 0; i < 6; i++) q[i] = 0x90;
-    VirtualProtect(q, 6, oldp, &oldp);
-    log_line("== addrow-bound patched (0x7cc75e) ==\n");
-}
-
-/* ===== aiStack clamp stubs (index clamp to 0 when count > 2) ===== */
-__attribute__((used)) static DWORD g_res_clamp1 = 0x7cc9bc;
-__attribute__((naked)) static void clamp_stub1(void) {
-    __asm__ volatile (
-        "movl 0xab8(%ecx), %edx\n"
-        "cmpl $2, %edx\n"
-        "jle 1f\n"
-        "xorl %edx, %edx\n"
-        "1:\n"
-        "movl -0x38(%ebp,%edx,4), %eax\n"
-        "jmp *_g_res_clamp1\n"
-    );
-}
-/* Site 2 (0x7c3c99, the FUN_007c3968 header aiStack-idx read) -> LIVE
-   header: copy the SELECTED vector row's idx/team/race into the header
-   template locals (the vanilla read the aiStack triples here; the mod's
-   rows live in the VECTOR, and ab8 = the selected row's vector index set
-   by the click handler via d30fc). This makes the editing row above the
-   table live-update. Only the three fields the vanilla wrote are touched
-   (never the name/id - the renderer has NO commit path back to the list). */
-__attribute__((used)) static DWORD g_res_hdrlive = 0x7c3cf9;
-__attribute__((naked)) static void hdr_live_stub(void) {
-    __asm__ volatile (
-        "pushal\n"
-        "movl -0x3e4(%ebp), %eax\n"   /* screen */
-        "testl %eax, %eax\n"
-        "jz 2f\n"
-        "movl 0xab8(%eax), %edx\n"    /* selected AI index */
-        "testl %edx, %edx\n"
-        "jl 2f\n"
-        "movl 0xc68604, %ecx\n"       /* list */
-        "testl %ecx, %ecx\n"
-        "jz 2f\n"
-        "movl 0x8(%ecx), %ebx\n"      /* vector base */
-        "testl %ebx, %ebx\n"
-        "jz 2f\n"
-        "movl 0x10(%ecx), %esi\n"     /* vector count */
-        "cmpl %esi, %edx\n"
-        "jge 2f\n"
-        "imull $0x1fc, %edx, %edx\n"
-        "addl %ebx, %edx\n"           /* row = base + ab8*0x1fc */
-        "movl 0x8c(%edx), %eax\n"
-        "movl %eax, -0x1a0(%ebp)\n"   /* template.idx = row.idx */
-        "movl 0x90(%edx), %eax\n"
-        "movl %eax, -0x19c(%ebp)\n"   /* template.team = row.team */
-        "movl 0x94(%edx), %eax\n"
-        "movl %eax, -0x198(%ebp)\n"   /* template.race = row.race */
-        "2:\n"
-        "popal\n"
-        "jmp *_g_res_hdrlive\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_clamp3 = 0x7c3cd7;
-__attribute__((naked)) static void clamp_stub3(void) {
-    __asm__ volatile (
-        "jmp *_g_res_clamp3\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_clamp4 = 0x7c3cf9;
-__attribute__((naked)) static void clamp_stub4(void) {
-    __asm__ volatile (
-        "jmp *_g_res_clamp4\n"
-    );
-}
-
-/* ---- yellow highlight (0x7c4a3f): the table's yellow text = FUN_007ce33c
-   param_5 = (row.id == header-template id). The header template is
-   refreshed from the config's first entry each frame (valid() -> template
-   .assign(configEntry0)) and the mod's rows carry id = i -> "AI ID 1" was
-   permanently yellow. Replace the flag with the CLICK selection
-   (screen+0xabc == row.pos), the same condition as the selection arrows. ---- */
-__attribute__((used)) static DWORD g_res_yellow = 0x7c4a4f;
-__attribute__((naked)) static void yellow_stub(void) {
-    __asm__ volatile (
-        "movl -0x3e4(%ebp), %eax\n"   /* screen */
-        "testl %eax, %eax\n"
-        "jz 1f\n"
-        "movl 0xabc(%eax), %eax\n"    /* abc = clicked row pos */
-        "movl -0x18(%ebp), %ecx\n"    /* row pair */
-        "testl %ecx, %ecx\n"
-        "jz 1f\n"
-        "cmpl 0x4(%ecx), %eax\n"      /* abc vs pair[1] */
-        "sete %cl\n"
-        "pushl %ecx\n"
-        "jmp *_g_res_yellow\n"
-        "1:\n"
-        "xorl %ecx, %ecx\n"
-        "pushl %ecx\n"
-        "jmp *_g_res_yellow\n"
-    );
-}
-
-static void patch_yellow_sel(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x7c4a3f - 0x400000);
-    static const BYTE want[5] = {0x8B, 0x85, 0xB8, 0xFD, 0xFF};
-    if (p[0] == 0xE9) return;
-    if (memcmp(p, want, 5) != 0) {
-        log_line("== yellow sel bytes mismatch ==\n");
-        return;
-    }
-    DWORD rel = (DWORD)((BYTE*)&yellow_stub - (p + 5));
-    DWORD oldp;
-    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xE9;
-    *(DWORD*)(p + 1) = rel;
-    VirtualProtect(p, 5, oldp, &oldp);
-    log_line("== yellow sel patched (0x7c4a3f) ==\n");
-}
-
-/* ---- auto-select fix (0x7c49ba): when no row is selected (abc < 0) the
-   renderer auto-selects the first row whose id == the header template id.
-   The vanilla's rows all had id=-1 so this never fired; the mod's rows have
-   id=i -> AI1 got auto-selected (arrows). jne -> jmp. ---- */
-static void patch_yellow_fix(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x7c49ba - 0x400000);
-    static const BYTE want[2] = {0x75, 0x12};
-    if (p[0] == 0xEB) return;
-    if (memcmp(p, want, 2) != 0) {
-        log_line("== yellow fix bytes mismatch ==\n");
-        return;
-    }
-    DWORD oldp;
-    VirtualProtect(p, 2, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xEB;
-    VirtualProtect(p, 2, oldp, &oldp);
-    log_line("== yellow fix patched (0x7c49ba) ==\n");
-}
-
-__attribute__((used)) static DWORD g_res_clamp5 = 0x7be8ee;
-__attribute__((naked)) static void clamp_stub5(void) {
-    __asm__ volatile (
-        "movl 0xab8(%edx), %eax\n"
-        "cmpl $2, %eax\n"
-        "jle 1f\n"
-        "xorl %eax, %eax\n"
-        "1:\n"
-        "movl -0x28(%ebp,%eax,4), %ecx\n"
-        "jmp *_g_res_clamp5\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_clamp6 = 0x7be910;
-__attribute__((naked)) static void clamp_stub6(void) {
-    __asm__ volatile (
-        "movl 0xab8(%eax), %ecx\n"
-        "cmpl $2, %ecx\n"
-        "jle 1f\n"
-        "xorl %ecx, %ecx\n"
-        "1:\n"
-        "movl -0x34(%ebp,%ecx,4), %edx\n"
-        "jmp *_g_res_clamp6\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_clamp7 = 0x7be946;
-__attribute__((naked)) static void clamp_stub7(void) {
-    __asm__ volatile (
-        "movl 0xab8(%edx), %eax\n"
-        "cmpl $2, %eax\n"
-        "jle 1f\n"
-        "xorl %eax, %eax\n"
-        "1:\n"
-        "movl %eax, -0xad4(%ebp)\n"
-        "jmp *_g_res_clamp7\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_clamp8 = 0x7be971;
-__attribute__((naked)) static void clamp_stub8(void) {
-    __asm__ volatile (
-        "movl 0xab8(%ecx), %edx\n"
-        "cmpl $2, %edx\n"
-        "jle 1f\n"
-        "xorl %edx, %edx\n"
-        "1:\n"
-        "movl %edx, -0xadc(%ebp)\n"
-        "jmp *_g_res_clamp8\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_clamp9 = 0x7be99f;
-__attribute__((naked)) static void clamp_stub9(void) {
-    __asm__ volatile (
-        "movl 0xab8(%eax), %ecx\n"
-        "cmpl $2, %ecx\n"
-        "jle 1f\n"
-        "xorl %ecx, %ecx\n"
-        "1:\n"
-        "movl %ecx, -0xae4(%ebp)\n"
-        "jmp *_g_res_clamp9\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_clamp10 = 0x7be9fd;
-__attribute__((naked)) static void clamp_stub10(void) {
-    __asm__ volatile (
-        "movl 0xab8(%ecx), %edx\n"
-        "cmpl $2, %edx\n"
-        "jle 1f\n"
-        "xorl %edx, %edx\n"
-        "1:\n"
-        "movl %edx, -0xae8(%ebp)\n"
-        "jmp *_g_res_clamp10\n"
-    );
-}
-
-static void patch_ai_clamps(void* exe) {
-    static const BYTE w1[10] = {0x8B,0x91,0xB8,0x0A,0x00,0x00,0x8B,0x44,0x95,0xC8};
-    static const BYTE w2[10] = {0x8B,0x82,0xB8,0x0A,0x00,0x00,0x8B,0x4C,0x85,0xA8};
-    static const BYTE w3[10] = {0x8B,0x88,0xB8,0x0A,0x00,0x00,0x8B,0x54,0x8D,0xC0};
-    static const BYTE w4[10] = {0x8B,0x91,0xB8,0x0A,0x00,0x00,0x8B,0x44,0x95,0xB4};
-    static const BYTE w5[10] = {0x8B,0x82,0xB8,0x0A,0x00,0x00,0x8B,0x4C,0x85,0xD8};
-    static const BYTE w6[10] = {0x8B,0x88,0xB8,0x0A,0x00,0x00,0x8B,0x54,0x8D,0xCC};
-    static const BYTE w7[12] = {0x8B,0x82,0xB8,0x0A,0x00,0x00,0x89,0x85,0x2C,0xF5,0xFF,0xFF};
-    static const BYTE w8[12] = {0x8B,0x91,0xB8,0x0A,0x00,0x00,0x89,0x95,0x24,0xF5,0xFF,0xFF};
-    static const BYTE w9[12] = {0x8B,0x88,0xB8,0x0A,0x00,0x00,0x89,0x8D,0x1C,0xF5,0xFF,0xFF};
-    static const BYTE w10[12] = {0x8B,0x91,0xB8,0x0A,0x00,0x00,0x89,0x95,0x18,0xF5,0xFF,0xFF};
-    patch_clamp_site(exe, 0x7cc9b2, &clamp_stub1, w1, 10, "site1 7cc9b2");
-    patch_clamp_site(exe, 0x7c3c99, &hdr_live_stub, w2, 10, "hdrlive 7c3c99");
-    patch_clamp_site(exe, 0x7c3cbb, &clamp_stub3, w3, 10, "site3 7c3cbb");
-    patch_clamp_site(exe, 0x7c3cdd, &clamp_stub4, w4, 10, "site4 7c3cdd");
-    patch_clamp_site(exe, 0x7be8e4, &clamp_stub5, w5, 10, "site5 7be8e4");
-    patch_clamp_site(exe, 0x7be906, &clamp_stub6, w6, 10, "site6 7be906");
-    patch_clamp_site(exe, 0x7be93a, &clamp_stub7, w7, 12, "site7 7be93a");
-    patch_clamp_site(exe, 0x7be965, &clamp_stub8, w8, 12, "site8 7be965");
-    patch_clamp_site(exe, 0x7be993, &clamp_stub9, w9, 12, "site9 7be993");
-    patch_clamp_site(exe, 0x7be9f1, &clamp_stub10, w10, 12, "site10 7be9f1");
-    patch_yellow_fix(exe);
-    patch_yellow_sel(exe);
-}
-
-/* ---- fixrow (0x7cc609): the addR2 row builder writes idx/team/race from
-   the map cfg slots (fallback 0 for -1/SELECTABLE) and PRESERVES the
-   existing row's fields when a row with the same position exists (the
-   popup edits live in the row). +0x98 (AI id) = i; +0x1cc = 0 (the count
-   lives in the command row; a nonzero f1cc drove the launch's triple-loop
-   over-read). g_qol_level_changed invalidates the preserve on level
-   switches. ---- */
-__attribute__((used)) static void fix_row_fields(DWORD ebp_) {
-    DWORD i = 0, screen = 0;
-    qol_rd(ebp_ - 0x428, &i);
-    qol_rd(ebp_ - 0x9f8, &screen);
-    DWORD idx = i + 1;
-    DWORD team = 0xFFFFFFFF, race = 0xFFFFFFFF;
-    int preserved = 0;
-    int changed = g_qol_level_changed;
-    if (i == 0) g_qol_level_changed = 0;
-    if (!changed) {
-        DWORD lst = 0;
-        qol_rd(0xc68604, &lst);
-        if (lst && lst > 0x10000 && lst < 0x7FFE0000) {
-            DWORD base = 0, cnt = 0;
-            qol_rd(lst + 8, &base); qol_rd(lst + 0x10, &cnt);
-            if (base && cnt <= 16 && i < cnt) {
-                DWORD row = base + i * 0x1fc;
-                DWORD name0 = 0, pidx = 0, pteam = 0, prace = 0;
-                qol_rd(row + 8, &name0);
-                qol_rd(row + 0x8c, &pidx); qol_rd(row + 0x90, &pteam); qol_rd(row + 0x94, &prace);
-                if (name0 != 0 && (int)pidx >= 0 && (int)pidx <= 8) {
-                    idx = pidx; team = pteam; race = prace;
-                    preserved = 1;
-                }
-            }
-        }
-    }
-    if (!preserved) {
-        DWORD obj = qol_find_cfg_obj(screen);
-        if (obj) {
-            DWORD slots = 0, players = 0;
-            qol_rd(obj + 0x38, &slots); qol_rd(obj, &players);
-            if (slots && players > idx && players <= 16) {
-                DWORD slot = 0;
-                if (qol_rd(slots + idx * 4, &slot) && slot && slot > 0x10000) {
-                    qol_rd(slot + 8, &team); qol_rd(slot + 0xc, &race);
-                }
-            }
-        }
-    }
-    if ((int)team == -1) team = 0;
-    if ((int)race == -1) race = 0;
-    if (!IsBadWritePtr((void*)(ebp_ - 0x7a0), 4)) *(DWORD*)(ebp_ - 0x7a0) = idx;
-    if (!IsBadWritePtr((void*)(ebp_ - 0x79c), 4)) *(DWORD*)(ebp_ - 0x79c) = team;
-    if (!IsBadWritePtr((void*)(ebp_ - 0x798), 4)) *(DWORD*)(ebp_ - 0x798) = race;
-    if (!IsBadWritePtr((void*)(ebp_ - 0x794), 4)) *(DWORD*)(ebp_ - 0x794) = i;
-    if (!IsBadWritePtr((void*)(ebp_ - 0x660), 4)) *(DWORD*)(ebp_ - 0x660) = 0;
-}
-
-__attribute__((naked)) static void fixrow_7cc609(void) {
-    __asm__ volatile (
-        "pushal\n"
-        "movl 8(%esp), %eax\n"    /* saved ebp */
-        "pushl %eax\n"
-        "call _fix_row_fields\n"
-        "addl $4, %esp\n"
-        "popal\n"
-        "jmp *_g_res_fixrow\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_fixrow = 0x7cc65d;
-
-static void patch_fixrow_site(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x7cc609 - 0x400000);
-    static const BYTE want[5] = {0x8B, 0x85, 0xD8, 0xFB, 0xFF};
-    if (p[0] == 0xE9) return;
-    if (memcmp(p, want, 5) != 0) {
-        log_line("== fixrow site bytes mismatch ==\n");
-        return;
-    }
-    DWORD rel = (DWORD)((BYTE*)&fixrow_7cc609 - (p + 5));
-    DWORD oldp;
-    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xE9;
-    *(DWORD*)(p + 1) = rel;
-    VirtualProtect(p, 5, oldp, &oldp);
-    log_line("== fixrow site patched (0x7cc609) ==\n");
-}
-
-/* ---- EDIT propagation (0x7beb90): popup edits (widget idx 9=team,
-   10=empire/slot, 11=race) land in the clicked AI row's own fields, and
-   the command row must carry active=1 + the current count so the rebuild
-   runs. ---- */
-__attribute__((used)) static void apply_row_edit(DWORD ebp_) {
-    DWORD widx = 0;
-    qol_rd(ebp_ + 8, &widx);
-    if (widx != 9 && widx != 10 && widx != 11) return;
-    DWORD screen = 0;
-    qol_rd(ebp_ - 0xb04, &screen);
-    if (!screen) return;
-    DWORD ab8 = 0;
-    qol_rd(screen + 0xab8, &ab8);
-    DWORD sel = 0;
-    qol_rd(ebp_ - 0x10, &sel);
-    DWORD lst = 0;
-    qol_rd(0xc68604, &lst);
-    if (!lst || lst < 0x10000 || lst > 0x7FFE0000) return;
-    DWORD base = 0, cnt = 0;
-    qol_rd(lst + 8, &base); qol_rd(lst + 0x10, &cnt);
-    if (!base || cnt > 16) return;
-    if (!IsBadWritePtr((void*)(ebp_ - 0x178), 4)) *(DWORD*)(ebp_ - 0x178) = 1;
-    if (!IsBadWritePtr((void*)(ebp_ - 0x48), 4)) *(DWORD*)(ebp_ - 0x48) = cnt;
-    if (ab8 >= cnt) return;
-    DWORD row = base + ab8 * 0x1fc;
-    if (IsBadWritePtr((void*)row, 0x100)) return;
-    if (widx == 9) {
-        *(int*)(row + 0x90) = (int)sel;      /* team */
-    } else if (widx == 11) {
-        *(int*)(row + 0x94) = (int)sel;      /* race */
-    } else {
-        DWORD obj = qol_find_cfg_obj(screen);
-        DWORD players = 0;
-        if (obj) qol_rd(obj, &players);
-        if (players > 0 && sel >= players) return;
-        *(int*)(row + 0x8c) = (int)sel;      /* empire slot (0 = former player slot) */
-        if (obj) {
-            DWORD slots = 0;
-            qol_rd(obj + 0x38, &slots);
-            DWORD slot = 0;
-            if (slots && sel < 16 && qol_rd(slots + sel * 4, &slot) && slot > 0x10000) {
-                DWORD team = 0, race = 0;
-                qol_rd(slot + 8, &team); qol_rd(slot + 0xc, &race);
-                if ((int)race < 0) race = 0;
-                *(int*)(row + 0x90) = (int)team;
-                *(int*)(row + 0x94) = (int)race;
-            }
-        }
-    }
-}
-
-__attribute__((naked)) static void wk_7beb90(void) {
-    __asm__ volatile (
-        "pushal\n"
-        "movl 8(%esp), %eax\n"    /* saved ebp */
-        "pushl %eax\n"
-        "call _apply_row_edit\n"
-        "addl $4, %esp\n"
-        "popal\n"
-        "leal -0x214(%ebp), %eax\n" /* overwritten LEA + PUSH */
-        "pushl %eax\n"
-        "jmp *_g_res_7beb90\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_7beb90 = 0x7beb97;
-
-/* ---- claim-loop start of FUN_007bda04 case 7 (0x7be194): reserve slot 0
-   for the human player (the original did this via the human row in the
-   list; without it the first AI claims slot 0 and takes over the player's
-   empire at game start) ---- */
-__attribute__((naked)) static void wk_7be194(void) {
-    __asm__ volatile (
-        "movb $0, -0x228(%ebp)\n"   /* acStack[0] = 0 (slot 0 reserved) */
-        "movl $0, -0x22c(%ebp)\n"   /* overwritten: MOV [EBP-0x22c],0 */
-        "jmp *_g_res_7be194\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_7be194 = 0x7be19e;
-
-/* ---- claim-loop end of FUN_007bda04 case 7 (0x7be415): the claim loop
-   overflows the 3-triple aiStack for count>3 and the c=6 race write
-   clobbers the sel local [EBP-0x10]; recompute the count from the popup
-   sel (screen+idx -> widget+0x9c) instead. Also force the row's active
-   byte +0x9c to 1 (it is otherwise stack garbage). ---- */
-__attribute__((naked)) static void wk_7be415(void) {
-    __asm__ volatile (
-        "movb $1, -0x178(%ebp)\n"  /* row active +0x9c = 1 */
-        "movl 0x8(%ebp), %ecx\n"   /* idx */
-        "movl -0xb04(%ebp), %eax\n"/* screen */
-        "testl %eax, %eax\n"
-        "jz 1f\n"
-        "movl 0x34(%eax,%ecx,4), %ecx\n" /* widget */
-        "testl %ecx, %ecx\n"
-        "jz 1f\n"
-        "movl 0x9c(%ecx), %ecx\n"  /* sel (unclobbered) */
-        "subl -0x22c(%ebp), %ecx\n"/* - unfilled */
-        "movl %ecx, -0x48(%ebp)\n" /* count */
-        "jmp 2f\n"
-        "1:\n"                     /* fallback: old path */
-        "movl -0x10(%ebp), %ecx\n"
-        "subl -0x22c(%ebp), %ecx\n"
-        "movl %ecx, -0x48(%ebp)\n"
-        "2:\n"
-        "jmp *_g_res_7be415\n"
-    );
-}
-__attribute__((used)) static DWORD g_res_7be415 = 0x7be421;
-
-/* ---- claim-loop body in FUN_007bda04 case 7 (0x7be37d): for c >= 3 the
-   triple-array writes overflow the 3-triple aiStack and clobber locals
-   (the c=6 race write hits the sel local). Skip the template3/triple
-   writes for c >= 3; the acStack marking still runs (drives unfilled). ---- */
-__attribute__((naked)) static void wk_7be37d(void) {
-    __asm__ volatile (
-        "cmpl $3, -0x440(%ebp)\n"    /* c >= 3? */
-        "jge 1f\n"
-        "movl -0x444(%ebp), %ecx\n"  /* redo: MOV ECX,[EBP-0x444] */
-        "movl %ecx, -0x5bc(%ebp)\n"  /* MOV [EBP-0x5bc],ECX */
-        "jmp *_g_res_7be37d\n"       /* 0x7be383 */
-        "1:\n"
-        "jmp *_g_skip_7be37d\n"      /* 0x7be3e9 */
-    );
-}
-__attribute__((used)) static DWORD g_res_7be37d = 0x7be383;
-__attribute__((used)) static DWORD g_skip_7be37d = 0x7be3e9;
-
-/* ---- force the human-row append in FUN_007bf616: NOP the JZ gate ---- */
-static void patch_start_force(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x7bf88d - 0x400000);
-    static const BYTE want[6] = {0x0F, 0x84, 0x4C, 0x01, 0x00, 0x00};
-    if (p[0] == 0x90 && p[1] == 0x90) return;
-    if (memcmp(p, want, 6) != 0) {
-        log_line("== start-force bytes mismatch ==\n");
-        return;
-    }
-    DWORD oldp;
-    VirtualProtect(p, 6, PAGE_EXECUTE_READWRITE, &oldp);
-    for (int i = 0; i < 6; i++) p[i] = 0x90;
-    VirtualProtect(p, 6, oldp, &oldp);
-    log_line("== start-force patched (0x7bf88d) ==\n");
-}
-
-static void patch_ai_edits(void* exe) {
-    static const BYTE wA[6] = {0x8D, 0x85, 0xEC, 0xFD, 0xFF, 0xFF};
-    patch_mid(exe, 0x7beb90, &wk_7beb90, wA, 6, "edit-prop 7beb90");
-    static const BYTE wB[6] = {0xC7, 0x85, 0xD4, 0xFD, 0xFF, 0xFF};
-    patch_mid(exe, 0x7be194, &wk_7be194, wB, 6, "claim0 7be194");
-    static const BYTE wC[6] = {0x8B, 0x4D, 0xF0, 0x2B, 0x8D, 0xD4};
-    patch_mid(exe, 0x7be415, &wk_7be415, wC, 6, "claim1 7be415");
-    static const BYTE wF[6] = {0x8B, 0x8D, 0xBC, 0xFB, 0xFF, 0xFF};
-    patch_mid(exe, 0x7be37d, &wk_7be37d, wF, 6, "claimcap 7be37d");
-    patch_start_force(exe);
-}
-
-/* ---- launch AI-mark replacement (0x7c8347): the vanilla loop AI-marks
-   empires by matching its 3-triple aiStack (cap 3). The mod needs up to 7:
-   mark the empire iff a VECTOR row with id >= 0 has idx == slot. Never
-   marks the human (the static row's id = -1). ---- */
-typedef void (__thiscall *p6676ef_t)(DWORD, DWORD);
-typedef void (__thiscall *p939090_t)(DWORD, DWORD);
-typedef void (__thiscall *p938fc8_t)(DWORD, DWORD);
-typedef void (__cdecl *p42a8acv_t)(DWORD, const char*, ...);
-
-__attribute__((used)) static void mark_empire_if_ai(DWORD empire, DWORD idx, DWORD aimode) {
-    DWORD lst = 0;
-    if (!qol_rd(0xc68604, &lst) || !lst || lst < 0x10000) return;
-    DWORD base = 0, cnt = 0;
-    qol_rd(lst + 8, &base); qol_rd(lst + 0x10, &cnt);
-    if (!base || base < 0x10000 || cnt > 16) return;
-    for (DWORD i = 0; i < cnt; i++) {
-        DWORD row = base + i * 0x1fc;
-        int rid = 0xEEEEEEEE, rIdx = 0xEEEEEEEE;
-        if (!qol_rd(row + 0x98, (DWORD*)&rid) || !qol_rd(row + 0x8c, (DWORD*)&rIdx)) continue;
-        if (rid >= 0 && rIdx == (int)idx) {
-            p6676ef_t f1 = (p6676ef_t)0x6676ef; f1(empire, 3);
-            p42a8acv_t f2 = (p42a8acv_t)0x42a8ac;
-            f2(0xC4FEC8, "AI Diff Level %d", 0);
-            DWORD ctrl = 0;
-            qol_rd(empire + 0x30, &ctrl);
-            if (ctrl && ctrl > 0x10000) {
-                p939090_t f3 = (p939090_t)0x939090; f3(ctrl, 2);
-                p938fc8_t f4 = (p938fc8_t)0x938fc8; f4(ctrl, aimode);
-            }
-            return;
-        }
-    }
-}
-
-__attribute__((naked)) static void launch_aimark(void) {
-    __asm__ volatile (
-        "pushal\n"
-        "movl -0x948(%ebp), %eax\n"      /* empire index (slot) */
-        "movl -0x234(%ebp,%eax,4), %edx\n" /* AI mode[slot] */
-        "movl -0x448(%ebp), %ecx\n"      /* empire obj */
-        "pushl %edx\n"
-        "pushl %eax\n"
-        "pushl %ecx\n"
-        "call _mark_empire_if_ai\n"
-        "addl $12, %esp\n"
-        "popal\n"
-        "jmp *_g_aimark_ret\n"
-    );
-}
-__attribute__((used)) static DWORD g_aimark_ret = 0x7c83d1;
-
-static void patch_launch_ai3(void* exe) {
-    BYTE* p = (BYTE*)exe + (0x7c8347 - 0x400000);
-    static const BYTE want[5] = {0x3B, 0x55, 0xB8, 0x0F, 0x8D};
-    if (p[0] == 0xE9) return;
-    if (memcmp(p, want, 5) != 0) {
-        log_line("== aimark bytes mismatch ==\n");
-        return;
-    }
-    DWORD rel = (DWORD)((BYTE*)&launch_aimark - (p + 5));
-    DWORD oldp;
-    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &oldp);
-    p[0] = 0xE9;
-    *(DWORD*)(p + 1) = rel;
-    VirtualProtect(p, 5, oldp, &oldp);
-    log_line("== aimark patched (0x7c8347) ==\n");
-}
-
-/* ---- campaign AI arm (v74b): the campaign battle loader creates every
-   real empire's AI controller but never arms it the way the skirmish
-   launch does. FUN_00939090 (controller type setter, ECX = ctrl) is
-   called from the controller ctor for EVERY controller with the
-   game-mode type - by then [ctrl+0x2c] = empire and the loader has
-   already filled the empire's MaxShip/Spy/Special fields. The hook
-   identifies the target empire by those loader-written fields
-   (8/1/5 = our e3m3 Kariaks marker combo, unique to this mission's
-   level.inf edit) and forces type 2 (AI). FUN_00938fc8 (aimode
-   setter, called by script AISetMode) then forces aimode 3 (Attack
-   Normal) and clears the story fields (GuardSystem/OccupancySystem/
-   KillEmpire/GuardedEntity + names), so the free AI runs instead of
-   the story states. NOTE: do NOT patch inside FUN_0066154e itself -
-   0x663000..0x6A3000 is the DRM-protected block (see v71). ---- */
-__attribute__((used)) static int is_kariak_marker(DWORD ctrl) {
-    if (!ctrl || ctrl < 0x10000) return 0;
-    DWORD empire = 0;
-    if (!qol_rd(ctrl + 0x2c, &empire) || !empire || empire < 0x10000) return 0;
-    DWORD f34 = 0, f13c = 0, f140 = 0, f144 = 0;
-    if (!qol_rd(empire + 0x34, &f34) || (f34 & 0xff) == 0) return 0;
-    if (!qol_rd(empire + 0x13c, &f13c) || f13c != 8) return 0;
-    if (!qol_rd(empire + 0x140, &f140) || f140 != 1) return 0;
-    if (!qol_rd(empire + 0x144, &f144) || f144 != 5) return 0;
-    return 1;
-}
-
-/* FUN_00939090 prologue: 55 8B EC 83 EC 08, resume at +6 */
-__attribute__((naked)) static void wk_939090_arm(void) {
-    __asm__ volatile (
-        "pushal\n"
-        "movl 24(%esp), %eax\n"   /* saved ECX = ctrl */
-        "pushl %eax\n"
-        "call _is_kariak_marker\n"
-        "addl $4, %esp\n"
-        "testl %eax, %eax\n"
-        "jz 9f\n"
-        "movl $2, 36(%esp)\n"     /* override type arg with 2 */
-        "9:\n"
-        "popal\n"
-        "pushl %ebp\n"
-        "movl %esp, %ebp\n"
-        "subl $0x08, %esp\n"
-        "jmp *_g_939090_ret\n"
-    );
-}
-__attribute__((used)) static DWORD g_939090_ret = 0x939096;
-
-/* FUN_00938fc8 prologue: 55 8B EC 83 EC 14, resume at +6.
-   v74f: ONLY the aimode arg override - the story-field
-   zeroing (v74c) crashed the game (NULL name strings used later by
-   the story executor). */
-__attribute__((naked)) static void wk_938fc8_arm(void) {
-    __asm__ volatile (
-        "pushal\n"
-        "movl 24(%esp), %eax\n"   /* saved ECX = ctrl */
-        "pushl %eax\n"
-        "call _is_kariak_marker\n"
-        "addl $4, %esp\n"
-        "testl %eax, %eax\n"
-        "jz 9f\n"
-        "movl $3, 36(%esp)\n"     /* override aimode arg with 3 */
-        "9:\n"
-        "popal\n"
-        "pushl %ebp\n"
-        "movl %esp, %ebp\n"
-        "subl $0x14, %esp\n"
-        "jmp *_g_938fc8_ret\n"
-    );
-}
-__attribute__((used)) static DWORD g_938fc8_ret = 0x938fce;
-
-static void patch_campaign_aiarm(void* exe) {
-    static int attempted;
-    if (attempted) return;
-    attempted = 1;
-    BYTE* p1 = (BYTE*)exe + (0x939090 - 0x400000);
-    BYTE* p2 = (BYTE*)exe + (0x938fc8 - 0x400000);
-    static const BYTE w1[5] = {0x55, 0x8B, 0xEC, 0x83, 0xEC};
-    if (p1[0] != 0xE9 && memcmp(p1, w1, 5) == 0) {
-        DWORD rel = (DWORD)((BYTE*)&wk_939090_arm - (p1 + 5));
-        DWORD oldp;
-        VirtualProtect(p1, 5, PAGE_EXECUTE_READWRITE, &oldp);
-        p1[0] = 0xE9;
-        *(DWORD*)(p1 + 1) = rel;
-        VirtualProtect(p1, 5, oldp, &oldp);
-        log_line("== campaign-aiarm patched (0x939090) ==\n");
-    } else {
-        log_line("== campaign-aiarm bytes mismatch (0x939090) ==\n");
-    }
-    /* 0x938fc8 hook re-enabled (v74f) - aimode override only, no field writes */
-    if (p2[0] != 0xE9 && memcmp(p2, w1, 5) == 0) {
-        DWORD rel = (DWORD)((BYTE*)&wk_938fc8_arm - (p2 + 5));
-        DWORD oldp;
-        VirtualProtect(p2, 5, PAGE_EXECUTE_READWRITE, &oldp);
-        p2[0] = 0xE9;
-        *(DWORD*)(p2 + 1) = rel;
-        VirtualProtect(p2, 5, oldp, &oldp);
-        log_line("== campaign-aiarm patched (0x938fc8) ==\n");
-    } else {
-        log_line("== campaign-aiarm bytes mismatch (0x938fc8) ==\n");
-    }
-}
-
-/* ---- the whole AI extension, gated by [QoL] AIPlayersExtensionEnabled ---- */
-static void patch_ai_qol(void* exe) {
-    if (!g_ai_extension_enabled) return;
-    patch_force_render(exe);
-    patch_addrow_bound(exe);
-    patch_ai_clamps(exe);
-    patch_fixrow_site(exe);
-    patch_ai_edits(exe);
-    patch_launch_ai3(exe);
-    patch_qol_d1ef2(exe);
-    patch_campaign_aiarm(exe); /* v74e: 939090 hook only (bisect) */
+    crash_module=(DWORD)module;
+    NxRemasterInit init=(NxRemasterInit)GetProcAddress(module,"NxRemasterV1");
+    const NxRemaster *api=init ? init(NX_FIX_VERSION,g_cfg_path,new_ini,log_line) : NULL;
+    if (!api) {
+        log_line("== Base only: incompatible " NX_REMASTER_DLL "; expected Fix " NX_FIX_VERSION " ABI 1 ==\n");
+        crash_module=0;
+        FreeLibrary(module);
+    } else crash_revision=api->revision;
+    return api;
 }
 
 static LONG WINAPI g_crash_filter(PEXCEPTION_POINTERS ep) {
-    if (g_log_ok) {
+    if (ep && ep->ContextRecord && ep->ExceptionRecord && !InterlockedExchange(&crash_active,1)) {
         DWORD code = ep->ExceptionRecord->ExceptionCode;
         DWORD addr = (DWORD)ep->ExceptionRecord->ExceptionAddress;
         DWORD eip = ep->ContextRecord->Eip;
         DWORD esp = ep->ContextRecord->Esp;
-        char buf[1024];
-        int off = _snprintf(buf, sizeof(buf),
-            "== CRASH: code=0x%08X addr=0x%08X (RVA 0x%X) eip=0x%08X esp=0x%08X\n",
-            code, addr, addr - 0x400000, eip, esp);
+        char buf[1280];
+        SYSTEMTIME t; GetLocalTime(&t);
+        MEMORY_BASIC_INFORMATION fault={0};
+        VirtualQuery((void*)addr,&fault,sizeof(fault));
+        DWORD base=(DWORD)fault.AllocationBase;
+        int off = snprintf(buf,sizeof(buf),
+            "\r\n== CRASH %04u-%02u-%02u %02u:%02u:%02u pid=%lu tid=%lu %s %s +R=%lu ==\r\n"
+            "code=0x%08lX addr=0x%08lX module=%s base=%08lX RVA=%08lX eip=%08lX esp=%08lX\r\n"
+            "game=%08lX d3d8=%08lX nxremaster=%08lX\r\n",
+            t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,GetCurrentProcessId(),GetCurrentThreadId(),
+            HG_BUILD_ID,g_ru107?"RU107":hg_loi(g_exe)==HG_GOG?"GOG":"Steam",crash_revision,
+            code,addr,base==(DWORD)g_exe?"game":base==crash_core?"d3d8":base && base==crash_module?"nxremaster":"other",
+            base,addr-base,eip,esp,(DWORD)g_exe,crash_core,crash_module);
+        if ((code==EXCEPTION_ACCESS_VIOLATION || code==EXCEPTION_IN_PAGE_ERROR) && ep->ExceptionRecord->NumberParameters>=2)
+            off+=snprintf(buf+off,sizeof(buf)-off,"access=%lu target=%08lX\r\n",
+                (DWORD)ep->ExceptionRecord->ExceptionInformation[0],(DWORD)ep->ExceptionRecord->ExceptionInformation[1]);
+        crash_write(buf);
+        off=0;
         {
             MEMORY_BASIC_INFORMATION mbi;
             if (VirtualQuery((void*)addr, &mbi, sizeof(mbi)) == sizeof(mbi)) {
@@ -5049,9 +4642,6 @@ static LONG WINAPI g_crash_filter(PEXCEPTION_POINTERS ep) {
                     "   region: base=0x%X alloc=0x%X prot=0x%X\n",
                     (DWORD)mbi.BaseAddress, (DWORD)mbi.AllocationBase, mbi.Protect);
             }
-            HMODULE me = GetModuleHandleA("binkw32.dll");
-            off += _snprintf(buf + off, sizeof(buf) - off,
-                "   hook base=0x%X\n", (DWORD)me);
         }
         off += _snprintf(buf + off, sizeof(buf) - off,
             "   eax=0x%08X ecx=0x%08X edx=0x%08X ebx=0x%08X ebp=0x%08X esi=0x%08X edi=0x%08X\n"
@@ -5062,14 +4652,11 @@ static LONG WINAPI g_crash_filter(PEXCEPTION_POINTERS ep) {
             ep->ContextRecord->Edi);
         for (int i = 0; i < 48 && off < (int)sizeof(buf) - 16; i++) {
             DWORD v = 0xFFFFFFFF;
-            if (!IsBadReadPtr((void*)(esp + i * 4), 4)) {
-                v = *(DWORD*)(esp + i * 4);
-            }
-            else break;
+            if (!ReadProcessMemory(GetCurrentProcess(),(void*)(esp+i*4),&v,4,NULL)) break;
             off += _snprintf(buf + off, sizeof(buf) - off, " 0x%08X", v);
         }
         off += _snprintf(buf + off, sizeof(buf) - off, "\n");
-        log_line(buf);
+        crash_write(buf);
         /* walk the ebp chain for the call stack */
         {
             char cb2[512];
@@ -5077,89 +4664,76 @@ static LONG WINAPI g_crash_filter(PEXCEPTION_POINTERS ep) {
             DWORD f = ep->ContextRecord->Ebp;
             for (int i = 0; i < 14; i++) {
                 if (f < 0x10000 || f > 0x7FFE0000) break;
-                if (IsBadReadPtr((void*)f, 8)) break;
-                DWORD ret = *(DWORD*)(f + 4);
-                if (ret < 0x400000 || ret > 0x400000 + 0xA00000) break;
-                o2 += _snprintf(cb2 + o2, sizeof(cb2) - o2, " 0x%X", ret - 0x400000);
-                DWORD next = *(DWORD*)f;
+                DWORD pair[2];
+                if (!ReadProcessMemory(GetCurrentProcess(),(void*)f,pair,sizeof(pair),NULL)) break;
+                o2 += _snprintf(cb2 + o2, sizeof(cb2) - o2, " 0x%08lX", pair[1]);
+                DWORD next=pair[0];
                 if (next <= f) break;
                 f = next;
             }
             o2 += _snprintf(cb2 + o2, sizeof(cb2) - o2, "\n");
-            log_line(cb2);
+            crash_write(cb2);
         }
+        if (crash_log!=INVALID_HANDLE_VALUE) FlushFileBuffers(crash_log);
+        InterlockedExchange(&crash_active,0);
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-static DWORD WINAPI worker(LPVOID arg) {
-    (void)arg;
-    g_log_ok = 1;
-    /* per-session log: flush the previous session's proj_log.txt (the
-       findings are distilled into MODLOG/HANDOFF; a fresh log per run
-       keeps it small and easy to read) */
-    {
-        FILE* f = fopen("C:\\Users\\Nova\\haegemonia-mod\\proj_log.txt", "w");
-        if (f) fclose(f);
+/* The first factory call can beat the worker. Only the short pre-device
+   phase is shared: never wait for W/H or the optional DLL on that call. */
+static BOOL CALLBACK early_start(PINIT_ONCE once,PVOID param,PVOID *context) {
+    (void)once; (void)param; (void)context;
+    BYTE *exe=g_exe;
+    /* Start a fresh session log beside the executable. Crash records append separately. */
+    if (game_file(g_log_path,"proj_log.txt")) {
+        FILE *f=fopen(g_log_path,"w");
+        if (f) { fclose(f); g_log_ok=1; }
     }
     log_line("== hook DLL loaded (" HG_BUILD_ID ") ==\n");
-    HMODULE exe = GetModuleHandleA(NULL);
-    g_exe = (BYTE*)exe;
-    load_config();
+    open_crash_log();
+    log_line(g_ru107 ? "== LOI: Russian 1.07 Hgm.exe (native flare occlusion) ==\n" :
+             hg_loi(exe)==HG_GOG ? "== LOI: GOG Hgm.exe (native flare occlusion) ==\n" :
+                                   "== LOI: Steam Game.exe ==\n");
+    log_line(quality_installed ? "Graphics: native quality locked at maximum\n" :
+                                "Graphics: unable to lock native quality\n");
+    new_ini=load_config();
     /* SoundFix must land before the game's sound-server init (which can
        run before the W/H wait below finishes) - patch immediately. */
     patch_sound_fix(exe);
     patch_effect_guard(exe);
     patch_occ_compute(exe);
-    g_pScreenW = (DWORD*)((BYTE*)exe + 0xc5127c - 0x400000);
-    g_pScreenH = (DWORD*)((BYTE*)exe + 0xc51280 - 0x400000);
+    g_pScreenW = (DWORD*)((BYTE*)exe + SCREEN_RVA);
+    g_pScreenH = g_pScreenW+1;
+    if (borderless_enabled && (!hg_loi(g_exe) || !border_install(g_exe))) {
+        borderless_enabled=0;
+        log_line("== Borderless: unsupported image or window imports ==\n");
+    }
+    patch_clipcursor(exe);
+    patch_setcursorpos(exe);
+    patch_fileio(exe); /* Include the first startup texture opens. */
+    patch_mode_caps(exe);
     validate_reg_resolution();
-    /* EARLY d3d8 IAT patch: the game calls Direct3DCreate8 very early
-       (before W/H are set), so the hook must land first - the old order
-       waited for W/H and missed it. */
-    for (int tries = 0; tries < 100 && !g_real_D3DC8; tries++) {
-        HMODULE d3d8 = LoadLibraryA("d3d8.dll");
-        if (d3d8) {
-            g_real_D3DC8 = (tDirect3DCreate8)GetProcAddress(d3d8, "Direct3DCreate8");
-        }
-        if (!g_real_D3DC8) Sleep(20);
-    }
-    if (!g_real_D3DC8) {
-        log_line("== FAILED to resolve Direct3DCreate8 ==\n");
-    }
-    else {
-        IMAGE_DOS_HEADER* dos = (IMAGE_DOS_HEADER*)exe;
-        IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)((BYTE*)exe + dos->e_lfanew);
-        DWORD impRVA = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
-        IMAGE_IMPORT_DESCRIPTOR* imp = (IMAGE_IMPORT_DESCRIPTOR*)((BYTE*)exe + impRVA);
-        int patched = 0;
-        for (; imp->Name; imp++) {
-            const char* dll = (const char*)((BYTE*)exe + imp->Name);
-            if (_stricmp(dll, "d3d8.dll") != 0) continue;
-            IMAGE_THUNK_DATA* thunk = (IMAGE_THUNK_DATA*)((BYTE*)exe + imp->FirstThunk);
-            for (; thunk->u1.Function; thunk++) {
-                if ((DWORD)thunk->u1.Function == (DWORD)g_real_D3DC8) {
-                    DWORD oldp;
-                    VirtualProtect(thunk, 4, PAGE_READWRITE, &oldp);
-                    thunk->u1.Function = (ULONG_PTR)&my_Direct3DCreate8;
-                    VirtualProtect(thunk, 4, oldp, &oldp);
-                    patched = 1;
-                }
-            }
-        }
-        log_line(patched ? "== Direct3DCreate8 IAT patched (early) ==\n" : "== IAT patch: entry not found ==\n");
-    }
+    return TRUE;
+}
+
+static DWORD WINAPI worker(LPVOID arg) {
+    (void)arg;
+    BYTE *exe=g_exe;
+    InitOnceExecuteOnce(&early_once,early_start,NULL,NULL);
+    const NxRemaster *remaster=load_remaster(new_ini);
+    menu_label(remaster);
+    char label[80];
+    snprintf(label,sizeof(label),"== Menu: %s ==\n",g_menu_suffix);
+    log_line(label);
     for (int tries = 0; tries < 600; tries++) {
-        DWORD* pW = (DWORD*)((BYTE*)exe + 0xc5127c - 0x400000);
-        DWORD* pH = (DWORD*)((BYTE*)exe + 0xc51280 - 0x400000);
-        if (*pW > 0 && *pH > 0) {
-            design_width_override(exe);
+        if (*g_pScreenW > 0 && *g_pScreenH > 0) {
+            /* The factory installs the hook before the game sets W/H. */
+            if (!layout_on_device) design_width_override(exe);
             break;
         }
         Sleep(50);
     }
-    patch_clipcursor(exe);
-    patch_setcursorpos(exe);
     patch_quad_traces(exe);
     patch_pick_sites(exe);
     patch_rotation_smooth(exe);
@@ -5171,13 +4745,30 @@ static DWORD WINAPI worker(LPVOID arg) {
     patch_mode_caps(exe);
     patch_fileio(exe);
     patch_grid_fns(exe);
+    if (hg_loi(g_exe))
+        log_line(center_system_models(g_exe) ? "TL systems: centered miniature and expanded row\n" :
+                                             "TL systems: original positions retained; check placement sites\n");
     patch_popup_clamp(exe);
-    patch_action_hooks(exe);
-    patch_ai_qol(exe);
+    if (hg_loi(g_exe)) {
+        settings_install(g_exe);
+        quality_hide_rows(g_exe);
+    }
+    patch_lobby_transfer(g_exe);
+    disable_native_screenshot(g_exe);
+    patch_cinematic(g_exe);
+    if (hg_loi(g_exe)) {
+        if (fly_site_ok(g_exe)) {
+            static const BYTE load[]={0xd9,0x80,0xe4,1,0,0};
+            patch_mid(g_exe,HG(0x714a58,0x709c3e),fly_roll,load,sizeof(load),"floating message scroll");
+            fly_enabled=1;
+        } else log_line("Floating messages: unexpected HUD layout, keeping native scroll\n");
+    }
+    if (remaster) remaster->install(g_exe);
     patch_scene_hook(exe);
+    if (fx_enabled) warm_planet_grids(planet_limit);
     for (int i = 0; i < 40; i++) {
         Sleep(3000);
-        design_width_override(exe);
+        if (!layout_on_device) design_width_override(exe);
         patch_quad_traces(exe);
         patch_rowh_sites(exe);
         patch_setrect_sites(exe);
@@ -5187,11 +4778,10 @@ static DWORD WINAPI worker(LPVOID arg) {
         patch_fileio(exe);
         patch_grid_fns(exe);
         patch_popup_clamp(exe);
-        patch_action_hooks(exe);
         patch_scene_hook(exe);
         patch_rotation_smooth(exe);
         patch_rotation_sens_entry(exe);
-        patch_ai_qol(exe);
+        if (remaster) remaster->retry(g_exe);
         patch_sound_fix(exe);
         patch_effect_guard(exe);
         patch_occ_compute(exe);
@@ -5202,15 +4792,36 @@ static DWORD WINAPI worker(LPVOID arg) {
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
     (void)hinst; (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
-        InitializeCriticalSection(&g_log_cs);
-        HMODULE orig = LoadLibraryA("bink_orig.dll");
-        if (orig) {
-#include "resolve.inc"
+        BYTE *exe=(BYTE*)GetModuleHandleA(NULL);
+        HgEdition edition=hg_loi(exe);
+        if (!edition) return TRUE;
+        g_ru107=edition==HG_RU107;
+        if (g_ru107) {
+            /* Assembly tail calls and continuations must be ready before
+               the worker or the first Direct3DCreate8 can install a jump. */
+            g_rowh_real=(void*)0x4f10ae;
+            popup_row_ret=0x52757c;
+            g_setrect_real=(void*)0x448a2b;
+            g_orig_pick=(void*)0x54e4d9;
+            g_orig_box=(void*)0x6c16c9;
+            g_rotation_pitch_real=(void*)0x659851;
+            g_rotation_rotate_real=(void*)0x6596bb;
+            g_rotation_frame=0x84;
+            g_rotation_entry_res=(void*)0x783c4a;
+            fly_shift=0x709c65;
+            fly_wait=0x709d0c;
         }
+        g_exe=exe;
+        /* The first settings load can precede worker startup. */
+        quality_installed=quality_install(exe);
+        InitializeCriticalSection(&g_log_cs);
+        crash_core=(DWORD)hinst;
         SetUnhandledExceptionFilter(g_crash_filter);
-        CreateThread(NULL, 0, worker, NULL, 0, NULL);
+        HANDLE thread=CreateThread(NULL,0,worker,NULL,0,NULL);
+        if (thread) CloseHandle(thread);
     }
-    if (reason == DLL_PROCESS_DETACH) {
+    if (reason == DLL_PROCESS_DETACH && g_exe) {
+        if (crash_log!=INVALID_HANDLE_VALUE) CloseHandle(crash_log);
         DeleteCriticalSection(&g_log_cs);
     }
     return TRUE;

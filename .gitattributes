@@ -1,0 +1,10 @@
+# Also exclude private contents from git archive if ever tracked locally.
+private/** export-ignore
+stable/** export-ignore
+research/** export-ignore
+assets/** export-ignore
+branches/** export-ignore
+docs/** export-ignore
+nxremaster.dll export-ignore
+hggameplay.dll export-ignore
+vendor/d3d8to9/d3d8to9.dll binary

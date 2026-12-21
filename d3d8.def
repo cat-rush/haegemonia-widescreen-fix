@@ -1,0 +1,6 @@
+LIBRARY d3d8.dll
+EXPORTS
+    DebugSetMute=d3d8to9.DebugSetMute @1
+    Direct3DCreate8=my_Direct3DCreate8@4 @2
+    ValidatePixelShader=d3d8to9.ValidatePixelShader @3
+    ValidateVertexShader=d3d8to9.ValidateVertexShader @4
