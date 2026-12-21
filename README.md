@@ -59,14 +59,6 @@ The base Fix retains the original gameplay rules and skirmish limits. The additi
 
 In [VRR mode](pacing.inc#L37-L41), the frame limit is 3 FPS below the detected refresh rate, or the manual cap if lower. For example, a 144 Hz display with the default `FPSCap=300` has an effective limit of 141 FPS.
 
-## Technical notes
-
-### 4:3 culling and perspective HUD
-
-Several HUD panels are 3D models. A widescreen offset applied directly to a model pivot can place it outside the original 4:3 viewing frustum. The engine then discards the panel before issuing a draw call.
-
-The `CreateFileA` and [`ReadFile`](hghook.c#L966-L996) hooks identify the relevant BMOD files and correct their reference pivots in memory. [`my_SetTransform`](hghook.c#L185-L241) applies aspect-ratio and depth corrections to a copy of the world matrix at draw time. The engine retains its original matrix for visibility checks. [Mouse hit testing](hghook.c#L4230-L4275) accounts for the final panel positions.
-
 ### Flare occlusion on Steam
 
 In the 32-bit software buffer path, the Steam executable returns before testing the flare marker. The corresponding GOG routine checks each RGB channel against the expected range. A match sets the visibility flag and replaces the marker with a neighboring pixel. [`patch_occ_compute`](hghook.c#L1578-L1627) restores this part of the loop on Steam after verifying the instruction sequence. The GOG implementation runs unchanged.
@@ -74,7 +66,6 @@ In the 32-bit software buffer path, the Steam executable returns before testing 
 ### DirectSound and effect handling
 
 [SoundFix](hghook.c#L1093-L1137) distinguishes channel teardown errors such as `E_HANDLE` from device failures. `DSERR_INVALIDCALL` is ignored specifically at the notification setup call during channel restart. In both cases audio remains active. Other fatal DirectSound errors disable audio while the simulation continues.
-
 [EffectGuard](hghook.c#L1288-L1352) checks effect-event objects before the per-frame update and skips stale entries.
 
 ### Starfield rendering
@@ -106,6 +97,4 @@ The [core](hghook.c) uses D3DCompiler 47 to embed shaders. The [extension interf
 
 ## Credits and license
 
-Unofficial mod by **.Nx**, developed with AI assistance. The Fix core is [MIT licensed](LICENSE.txt). Game content belongs to its respective owners. [d3d8to9](https://github.com/crosire/d3d8to9) is by Patrick Mours ([license](vendor/d3d8to9/LICENSE.txt)). The package includes the SIL Open Font License for Exo and Exo 2 glyphs.
-
-**FraktalTMG (Fraktal)** collected 115 original English campaign names by hand and developed [Haegemonia String Table Fixes](https://github.com/FraktalTMG/haegemonia-string-table-fixes/tree/83fcc68f72b173db39e1f7cfa52ff73145b7dc25). The shared table includes an additional fallback for `JAPAN_1056`.
+Unofficial mod by **.Nx**, developed with AI assistance. The Fix core is [MIT licensed](LICENSE.txt). Game content belongs to its respective owners. [d3d8to9](https://github.com/crosire/d3d8to9) is by Patrick Mours ([license](vendor/d3d8to9/LICENSE.txt)). The package includes the SIL Open Font License for Exo and Exo 2 glyphs. **FraktalTMG (Fraktal)** collected 115 original English campaign names by hand and developed [Haegemonia String Table Fixes](https://github.com/FraktalTMG/haegemonia-string-table-fixes/tree/83fcc68f72b173db39e1f7cfa52ff73145b7dc25). The shared table includes an additional fallback for `JAPAN_1056`.
