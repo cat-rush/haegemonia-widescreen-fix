@@ -1,5 +1,5 @@
 // Haegemonia Fix. The internal core build is for logs, not the menu.
-#define HG_BUILD_ID NX_FIX_VERSION "-v336-stable"
+#define HG_BUILD_ID NX_FIX_VERSION "-v342-stable"
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600 /* InitOnceExecuteOnce */
 #endif
@@ -83,19 +83,19 @@ static void log_line(const char* s) {
 
 #include "hook_common.inc"
 
-/* Select once before installing any callbacks. There is no uniform slide
-   between the Steam/GOG layout and Russian 1.07. Keep paired coordinates
-   in the same units, and base data accesses on the supplied image. */
-static int g_ru107;
+/* HG selects the calling convention. HGA selects addresses (same units
+   in each column); 1C shares most Steam ABIs but has its own layout. */
+static int g_ru107,g_disc;
 #define HG(loi,ru) (g_ru107 ? (ru) : (loi))
-#define SCREEN_RVA HG(0x85127c,0x83a97c)
-#define DESIGN_RVA HG(0x80a790,0x7f4790)
-#define TEXT_RVA   HG(0x865d10,0x84f410)
-#define HUD_RVA    HG(0x868274,0x851960)
-#define MSG_RVA    HG(0x86818c,0x851878)
-#define MOUSE_RVA  HG(0x868030,0x851720)
-#define DRAW_PLAIN HG(0x4471f6,0x447529)
-#define DRAW_INDEXED HG(0x44728e,0x4475c9)
+#define HGA(loi,ru,disc) (g_disc ? (disc) : HG(loi,ru))
+#define SCREEN_RVA HGA(0x85127c,0x83a97c,0x849cbc)
+#define DESIGN_RVA HGA(0x80a790,0x7f4790,0x803790)
+#define TEXT_RVA   HGA(0x865d10,0x84f410,0x85e750)
+#define HUD_RVA    HGA(0x868274,0x851960,0x860ca0)
+#define MSG_RVA    HGA(0x86818c,0x851878,0x860bb8)
+#define MOUSE_RVA  HGA(0x868030,0x851720,0x860a60)
+#define DRAW_PLAIN HGA(0x4471f6,0x447529,0x44739b)
+#define DRAW_INDEXED HGA(0x44728e,0x4475c9,0x447433)
 
 static int calls_target(const BYTE *p,DWORD target) {
     DWORD rel;
@@ -442,6 +442,7 @@ done:
    outside the world pass. Select base-only bilinear on these three draws;
    restore through the original setter so the game cache stays coherent. */
 static int panel_draw(IDirect3DDevice8 *dev,HRESULT *result) {
+    if (!(filter_caps.flags&D3DPTFILTERCAPS_MINFLINEAR) || !(filter_caps.flags&D3DPTFILTERCAPS_MAGFLINEAR)) return 0;
     int id=panel_texture(dev);
     if (id<1 || id>3) return 0;
     static const D3DTEXTURESTAGESTATETYPE keys[]={D3DTSS_MINFILTER,D3DTSS_MAGFILTER,D3DTSS_MIPFILTER};
@@ -594,8 +595,32 @@ static void install_star_uv(IDirect3DDevice8* dev) {
    requested index, not our override. Other COUNT2 passes animate planets. */
 static DWORD g_stage1_index;
 
+/* LOI initializes MAXANISOTROPY with float bits (Steam 0x43BF0E).
+   Correct the type before clamping. Older drivers can support anisotropic
+   minification without magnification, or neither. Never assume a vendor. */
+static DWORD stage_filter(FilterCaps caps,D3DTEXTURESTAGESTATETYPE state,DWORD value) {
+    if (state==D3DTSS_MAXANISOTROPY)
+        return filter_maximum(value,caps.maximum);
+    if (state==D3DTSS_MIPFILTER) {
+        if (value==D3DTEXF_LINEAR && !(caps.flags&D3DPTFILTERCAPS_MIPFLINEAR)) value=D3DTEXF_POINT;
+        if (value==D3DTEXF_POINT && !(caps.flags&D3DPTFILTERCAPS_MIPFPOINT)) value=D3DTEXF_NONE;
+    } else if (state==D3DTSS_MINFILTER || state==D3DTSS_MAGFILTER) {
+        int mag=state==D3DTSS_MAGFILTER;
+        DWORD af=mag ? D3DPTFILTERCAPS_MAGFANISOTROPIC : D3DPTFILTERCAPS_MINFANISOTROPIC;
+        DWORD linear=mag ? D3DPTFILTERCAPS_MAGFLINEAR : D3DPTFILTERCAPS_MINFLINEAR;
+        if (value==D3DTEXF_ANISOTROPIC && (caps.maximum<2 || !(caps.flags&af))) value=D3DTEXF_LINEAR;
+        if (value==D3DTEXF_LINEAR && !(caps.flags&linear)) value=D3DTEXF_POINT;
+    }
+    return value;
+}
+
 static HRESULT WINAPI set_stage_state(IDirect3DDevice8* dev, DWORD stage,
         D3DTEXTURESTAGESTATETYPE state, DWORD value) {
+    if (dev==g_d3d8dev) {
+        if (!stage && state==D3DTSS_MAXANISOTROPY && value==0x3f800000)
+            log_line("Graphics: corrected MAXANISOTROPY 3F800000 -> 1\n");
+        value=stage_filter(filter_caps,state,value);
+    }
     if (dev == g_d3d8dev && stage == 1) {
         if (state == D3DTSS_TEXCOORDINDEX) g_stage1_index = value;
         if (state == D3DTSS_TEXTURETRANSFORMFLAGS && value == D3DTTFF_COUNT2 &&
@@ -715,7 +740,7 @@ static BOOL WINAPI my_ClipCursor(const RECT* r) {
     if (border_window) {
         /* OnDeactivate restores the desktop clip saved at startup, not
            a render-space rectangle. Release it even before focus changes. */
-        if ((DWORD)__builtin_return_address(0)==HG(0x4f4066,0x4f2b1e)) return ClipCursor(NULL);
+        if ((DWORD)__builtin_return_address(0)==HGA(0x4f4066,0x4f2b1e,0x4f3c86)) return ClipCursor(NULL);
         return border_clip(r);
     }
     if (r && g_real_ClipCursor) {
@@ -865,12 +890,14 @@ static int center_system_models(BYTE *exe) {
         {0x391dbb,7,ROW_DROP,   {0x6b,0xc9,0x57,0xf7,0xd9,0x81,0xc1,0x6c,2,0,0}},
         {0x3925cd,7,ROW_DROP,   {0x6b,0xc9,0x64,0xf7,0xd9,0x81,0xc1,0x58,2,0,0}}
     };
-    const Placement *sites=HG(shared,russian);
+    Placement sites[ARRAYSIZE(shared)];
+    memcpy(sites,HG(shared,russian),sizeof(sites));
+    if (g_disc) for (unsigned i=0;i<ARRAYSIZE(sites);i++) sites[i].rva-=0x3e15;
     for (unsigned i=0;i<ARRAYSIZE(shared);i++)
         if (memcmp(exe+sites[i].rva,sites[i].code,sizeof(sites[i].code))) return 0;
 
     /* Acquire all three code pages before changing any immediate. */
-    const DWORD pages[]={HG(0x39d000,0x391000),HG(0x39e000,0x392000),HG(0x3a0000,0x394000)};
+    const DWORD pages[]={HGA(0x39d000,0x391000,0x399000),HGA(0x39e000,0x392000,0x39a000),HGA(0x3a0000,0x394000,0x39c000)};
     DWORD old[ARRAYSIZE(pages)],tmp;
     unsigned n=0;
     while (n<ARRAYSIZE(pages) && VirtualProtect(exe+pages[n],4096,PAGE_EXECUTE_READWRITE,&old[n])) n++;
@@ -1042,8 +1069,8 @@ static void patch_fileio(void* exe) {
 /* Steam 447AD3 filters the results of slots 6/7 before building the
    graphics menu. Retain the 800x600 minimum and the lower aspect bound. */
 static void patch_mode_caps(void* exe) {
-    BYTE* p1 = (BYTE*)exe + HG(0x47b66,0x47f15);
-    BYTE* p2 = (BYTE*)exe + HG(0x47b73,0x47f22);
+    BYTE* p1 = (BYTE*)exe + HGA(0x47b66,0x47f15,0x47d0b);
+    BYTE* p2 = (BYTE*)exe + HGA(0x47b73,0x47f22,0x47d18);
     DWORD oldp;
     if (*(DWORD*)p1 == 0x640) {
         VirtualProtect(p1, 4, PAGE_EXECUTE_READWRITE, &oldp);
@@ -1060,7 +1087,7 @@ static void patch_mode_caps(void* exe) {
     /* the 4:3-only aspect filter: "test $0x41,%ah; jp reject" at
        0x447BCF rejects every ratio strictly above 4:3 -> NOP it so
        widescreen modes are accepted (the <4:3 reject stays). */
-    BYTE* p3 = (BYTE*)exe + HG(0x47bcf,0x47f7f);
+    BYTE* p3 = (BYTE*)exe + HGA(0x47bcf,0x47f7f,0x47d74);
     if (p3[0] == 0xF6 && p3[1] == 0xC4 && p3[2] == 0x41 &&
         p3[3] == 0x0F && p3[4] == 0x8A) {
         VirtualProtect(p3, 9, PAGE_EXECUTE_READWRITE, &oldp);
@@ -1097,8 +1124,8 @@ static DWORD g_sfx_ignored[16];   /* ignored-site return addresses logged */
 static int g_sfx_ignored_n = 0;
 
 static int sfx_teardown_site(DWORD ret) {
-    return ret == HG(0x57daf3,0x579e94) || ret == HG(0x57db27,0x579ec8) ||
-           ret == HG(0x57dc31,0x579fcf);
+    return ret == HGA(0x57daf3,0x579e94,0x57bca3) || ret == HGA(0x57db27,0x579ec8,0x57bcd7) ||
+           ret == HGA(0x57dc31,0x579fcf,0x57bde1);
 }
 
 /* 0x589E59 = FUN_00589ccb's SetNotificationPositions (the channel
@@ -1109,7 +1136,7 @@ static int sfx_teardown_site(DWORD ret) {
    without notifications. Ignore ONLY this hr at this site and keep
    the sound. */
 static int sfx_notify_site_ignorable(DWORD ret, int hr) {
-    return ret == HG(0x589e59,0x5860c5) && hr == (int)0x88780032;
+    return ret == HGA(0x589e59,0x5860c5,0x588009) && hr == (int)0x88780032;
 }
 
 __attribute__((used, noinline)) static void sound_fatal_fallback(DWORD callersite, int hr,
@@ -1136,7 +1163,7 @@ __attribute__((used, noinline)) static void sound_fatal_fallback(DWORD callersit
         (msg && *msg) ? msg : "(unknown code)");
     log_line(buf);
     if (g_exe) {
-        BYTE* p = g_exe + HG(0x866fa0,0x850690);
+        BYTE* p = g_exe + HGA(0x866fa0,0x850690,0x85f9d0);
         DWORD oldp;
         VirtualProtect(p, 1, PAGE_READWRITE, &oldp);
         *p = 1;
@@ -1210,11 +1237,11 @@ static int write_call(BYTE *p,void *stub) {
 }
 
 static int sfx_runtime(BYTE *exe,HgEdition edition) {
-    BYTE *p=exe+(edition==HG_RU107 ? 0x17f069 : 0x182d3f);
+    BYTE *p=exe+(edition==HG_RU107 ? 0x17f069 : edition==HG_DISC ? 0x180eef : 0x182d3f);
     /* hg_loi_image verified the 14 bytes before p. Check the fatal flag
        branch, call/cleanup and common epilogue before using the frame. */
     if (memcmp(p-18,"\x85\xc9\x74\x16",4) || memcmp(p+8,"\x5f\x8b\xe5\x5d\xc2\x08\x00",7)) return 0;
-    if ((edition==HG_STEAM || edition==HG_RU107) && !memcmp(p,"\xe8\x89\x00\x00\x00\x83\xc4\x08",8))
+    if ((edition==HG_STEAM || edition==HG_RU107 || edition==HG_DISC) && !memcmp(p,"\xe8\x89\x00\x00\x00\x83\xc4\x08",8))
         return write_call(p,stub_sound_fatal_msg);
     if (edition==HG_GOG && !memcmp(p,"\x90\x90\x90\x90\x90\x90\x90\x90",8))
         return write_call(p,stub_sound_fatal_msg);
@@ -1227,10 +1254,11 @@ static void patch_sound_fix(void* exe) {
     if (!edition) return;
     DWORD base = (DWORD)exe;
     int ru=edition==HG_RU107;
-    g_sfx_init_bail = (void*)(base + (ru ? 0x18555b : 0x1892d7));
-    g_sfx_orig_581d27 = (void*)(base + (ru ? 0x17e057 : 0x181d27));
-    g_sfx_nosound = (void*)(base + (ru ? 0x850690 : 0x866fa0));
-    g_sfx_retry_cont = (void*)(base + (ru ? 0x1854c3 : 0x18923e));
+    DWORD delta=edition==HG_DISC ? 0x1e50 : 0;
+    g_sfx_init_bail = (void*)(base + (ru ? 0x18555b : 0x1892d7-delta));
+    g_sfx_orig_581d27 = (void*)(base + (ru ? 0x17e057 : 0x181d27-delta));
+    g_sfx_nosound = (void*)(base + (ru ? 0x850690 : edition==HG_DISC ? 0x85f9d0 : 0x866fa0));
+    g_sfx_retry_cont = (void*)(base + (ru ? 0x1854c3 : 0x18923e - delta));
     int n = 0;
 
     /* 1) the init's four fatal handler calls -> check-and-bail stub */
@@ -1239,7 +1267,7 @@ static void patch_sound_fix(void* exe) {
         static const DWORD russian[]={0x585403,0x5854be,0x5854fa,0x58554b};
         const DWORD *sites=ru ? russian : shared;
         for (int i = 0; i < 4; i++) {
-            BYTE* p = (BYTE*)base + (sites[i] - 0x400000);
+            BYTE* p = (BYTE*)base + (sites[i] - 0x400000 - delta);
             if (!calls_target(p,(DWORD)g_sfx_orig_581d27)) continue;
             n+=write_call(p,stub_sound_init_check);
         }
@@ -1247,7 +1275,7 @@ static void patch_sound_fix(void* exe) {
 
     /* 2) the CONTROLUNAVAIL retry tail (had NO error check at all) */
     {
-        BYTE* p = (BYTE*)base + (ru ? 0x1854a0 : 0x18921b);
+        BYTE* p = (BYTE*)base + (ru ? 0x1854a0 : 0x18921b-delta);
         /* original 12 bytes: 8B 85 58 FF FF FF (mov eax,[ebp-0xA8])
            C6 40 1C 00 (mov byte [eax+0x1c],0) EB 17 (jmp 0x58923E) */
         if (p[0] == 0x8B && p[1] == 0x85 && p[2] == 0x58 && p[3] == 0xFF &&
@@ -1334,7 +1362,7 @@ __attribute__((naked)) static void stub_5cacd8(void) {
 }
 
 static void patch_effect_guard(void* exe) {
-    BYTE* p = (BYTE*)exe + HG(0x1cacd8,0x1c6ed8);
+    BYTE* p = (BYTE*)exe + HGA(0x1cacd8,0x1c6ed8,0x1c9dd8);
     if (p[0] == 0xE8) return;   /* already patched */
     /* original: FF 90 EC 00 00 00 = CALL [EAX+0xEC] */
     if (p[0] != 0xFF || p[1] != 0x90 || p[2] != 0xEC ||
@@ -1658,9 +1686,22 @@ static int redirect_text_advances(BYTE *exe) {
         {0xf1309,SPACE,       {0xd9,0x45,0xf0},{0xd9,0x5d,0xf0}},
         {0xf1427,LETTER,      {0xac,0xd9,0x01},{0xd8,0x45,0xf0}}
     };
-    const Advance *sites=HG(shared,russian);
+    static const Advance disc[]={
+        {0xf00cd,LETTER,      {0xe8,0xd8,0x00},{0xd9,0x5d,0xe8}},
+        {0xf00e4,PADDED_SPACE,{0xd9,0x45,0xe8},{0xd8,0x05,0xf8}},
+        {0xf0771,LETTER,      {0xff,0xd9,0x02},{0xd8,0x45,0xf8}},
+        {0xf0782,SPACE,       {0xd9,0x45,0xf8},{0xd9,0x5d,0xf8}},
+        {0xf18d3,LETTER,      {0xe8,0xd8,0x00},{0xd9,0x9d,0x7c}},
+        {0xf18e4,PADDED_SPACE,{0xd9,0x45,0xe8},{0xd8,0x05,0xf8}},
+        {0xf1db7,LETTER,      {0xff,0xd9,0x01},{0xd8,0x45,0xe8}},
+        {0xf1dc8,SPACE,       {0xd9,0x45,0xe8},{0xd9,0x5d,0xe8}},
+        {0xf216e,SPACE,       {0xd9,0x45,0xf0},{0xd9,0x5d,0xf0}},
+        {0xf22dd,LETTER,      {0xa0,0xd9,0x02},{0xd8,0x45,0xf0}},
+        {0xf2446,LETTER,      {0xff,0xd9,0x00},{0xd8,0x45,0xf0}}
+    };
+    const Advance *sites=HGA(shared,russian,disc);
     unsigned count=HG(ARRAYSIZE(shared),ARRAYSIZE(russian));
-    const DWORD stock[]={HG(0xb2e418,0xb193f8),HG(0xb30f40,0xb1bf20),HG(0xb314b0,0xb1c490)};
+    const DWORD stock[]={HGA(0xb2e418,0xb193f8,0xb283f8),HGA(0xb30f40,0xb1bf20,0xb2af20),HGA(0xb314b0,0xb1c490,0xb2b490)};
     const DWORD target[]={ (DWORD)(uintptr_t)&g_cfg_letter_spacing,
                            (DWORD)(uintptr_t)&g_cfg_word_spacing,
                            (DWORD)(uintptr_t)&space_before_padding };
@@ -1751,8 +1792,8 @@ static void design_width_override(void* exe) {
         newv = 600.0f * (float)*pW / (float)*pH;
     }
     patch_rdata_float(exe, DESIGN_RVA, newv, "designW");
-    patch_rdata_float(exe, HG(0x7316d4,0x71c6b4), newv, "layoutW");
-    patch_rdata_float(exe, HG(0x73a848,0x725828), newv * 0.5f, "layoutCenter");
+    patch_rdata_float(exe, HGA(0x7316d4,0x71c6b4,0x72b6b4), newv, "layoutW");
+    patch_rdata_float(exe, HGA(0x73a848,0x725828,0x734828), newv * 0.5f, "layoutCenter");
     {
         float scale = (float)*pH / 600.0f;
         if ((double)*pW / (double)*pH > 1.34) {
@@ -1778,8 +1819,8 @@ static void design_width_override(void* exe) {
             g_tech_mouse_shift = 0.0f;
             g_world_scale = 1.0f;
         }
-        /* 1.07 4F11F2 returns the unscaled cell height (+38h). Only
-           Steam/GOG return a pixel height that needs to be divided back. */
+        /* 1.07 4F11F2 returns the unscaled cell height (+38h). Steam/GOG
+           and 1C (4F2036) return a pixel height that needs dividing back. */
         g_rowh_factor = g_cfg_row_factor * g_cfg_row4k / HG(scale,1.f);
     }
 }
@@ -1831,16 +1872,16 @@ __attribute__((used)) DWORD g_saved_ebp2 = 0;
 /* owner = the frame ABOVE the text system (queue/layout/funnel).
    Starmap plates call 0x4EF060 directly from 0x780FA1. */
 static int text_internal(DWORD ret) {
-    return (ret>=HG(0x438670,0x4389fe) && ret<=HG(0x4398d0,0x439c50)) ||
-           (ret>=HG(0x44ec00,0x44effe) && ret<=HG(0x44f800,0x44fc00)) ||
-           (ret>=HG(0x4ef000,0x4ee15d) && ret<=HG(0x4f3000,0x4f1ad0));
+    return (ret>=HGA(0x438670,0x4389fe,0x438880) && ret<=HGA(0x4398d0,0x439c50,0x439b20)) ||
+           (ret>=HGA(0x44ec00,0x44effe,0x44ee30) && ret<=HGA(0x44f800,0x44fc00,0x44fa30)) ||
+           (ret>=HGA(0x4ef000,0x4ee15d,0x4eee00) && ret<=HGA(0x4f3000,0x4f1ad0,0x4f2c20));
 }
-static int map_owner(DWORD ret) { return ret>=HG(0x780fa1,0x7751ba) && ret<=HG(0x787958,0x77bafc); }
-static int tech_owner(DWORD ret) { return ret>=HG(0x7d527c,0x7c8639) && ret<=HG(0x7df406,0x7d2713); }
-static int mp_owner(DWORD ret) { return ret>=HG(0x7ce33c,0x7c1846) && ret<=HG(0x7cef09,0x7c23f9); }
-static int planet_owner(DWORD ret) { return ret>=HG(0x74d20c,0x7419a0) && ret<=HG(0x750e80,0x74555a); }
-static int tooltip_owner(DWORD ret) { return ret>=HG(0x553274,0x54fa54) && ret<=HG(0x553c20,0x5503b0); }
-static int widget_owner(DWORD ret) { return ret>=HG(0x536a0f,0x533fd3) && ret<=HG(0x5374f3,0x534a0a); }
+static int map_owner(DWORD ret) { return ret>=HGA(0x780fa1,0x7751ba,0x77d084) && ret<=HGA(0x787958,0x77bafc,0x783b43); }
+static int tech_owner(DWORD ret) { return ret>=HGA(0x7d527c,0x7c8639,0x7d106c) && ret<=HGA(0x7df406,0x7d2713,0x7db236); }
+static int mp_owner(DWORD ret) { return ret>=HGA(0x7ce33c,0x7c1846,0x7ca294) && ret<=HGA(0x7cef09,0x7c23f9,0x7cae61); }
+static int planet_owner(DWORD ret) { return ret>=HGA(0x74d20c,0x7419a0,0x7490bc) && ret<=HGA(0x750e80,0x74555a,0x74cd30); }
+static int tooltip_owner(DWORD ret) { return ret>=HGA(0x553274,0x54fa54,0x551604) && ret<=HGA(0x553c20,0x5503b0,0x551f80); }
+static int widget_owner(DWORD ret) { return ret>=HGA(0x536a0f,0x533fd3,0x53574f) && ret<=HGA(0x5374f3,0x534a0a,0x536233); }
 static DWORD walk_owner_ret(DWORD* owner_frame) {
     DWORD f = g_saved_ebp;
     int i;
@@ -1965,10 +2006,10 @@ run_clamp:
         if (dw > 0.0f && dw < x + w) {
             *px = x - ((x + w) - dw);
         }
-        float limy = *(float*)(g_exe + HG(0x731a50,0x71ca30));
+        float limy = *(float*)(g_exe + HGA(0x731a50,0x71ca30,0x72ba30));
         DWORD h = 0;
         {
-            DWORD fn = HG(0x525cd9,0x5234bb);
+            DWORD fn = HGA(0x525cd9,0x5234bb,0x524469);
             __asm__ volatile (
                 "movl %[o], %%ecx\n"
                 "movl %[f], %%eax\n"
@@ -1999,9 +2040,9 @@ __attribute__((naked)) static void popup_clamp_call_stub(void) {
 }
 
 static void patch_popup_clamp(void* exe) {
-    BYTE* p = (BYTE*)exe + HG(0x125f18,0x1236eb);
+    BYTE* p = (BYTE*)exe + HGA(0x125f18,0x1236eb,0x1246a8);
     if (p[0] == 0xE9) return;
-    if (!calls_target(p,HG(0x525d66,0x523548))) {
+    if (!calls_target(p,HGA(0x525d66,0x523548,0x5244f6))) {
         log_line("== popup clamp call bytes mismatch ==\n");
         return;
     }
@@ -2068,6 +2109,12 @@ static float g_su_crop = 1.0f; /* drawn/record u-extent ratio */
 static float g_sv_crop = 1.0f; /* drawn/record v-extent ratio */
 static float g_space_w = 0.0f; /* the space glyph's drawn width */
 
+static int version_glyph(unsigned index) {
+    /* Native 1C prints CP1251 "Версия:" rather than "Version". */
+    static const BYTE lead[]={0xc2,0xe5,0xf0};
+    return g_disc ? lead[index] : "Ver"[index];
+}
+
 __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vcount,
                                                               int fl, float mny, float mxy) {
     if (!g_exe || vcount < 8 || fl < 7) return;
@@ -2096,7 +2143,7 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
                 DWORD first = *(DWORD*)(font + 0x34);
                 DWORD cnt = *(DWORD*)(font + 0x3c);
                 if (!recs || recs < 0x10000 || cnt > 1024) continue;
-                int vi = (int)'V' - (int)first;
+                int vi = version_glyph(0) - (int)first;
                 if (vi < 0 || vi >= (int)cnt) continue;
                 if (IsBadReadPtr((void*)(recs + vi * 0x14), 0x14)) continue;
                 float* r = (float*)(recs + vi * 0x14);
@@ -2117,7 +2164,7 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
        when the hook patches the font, so measure per frame). The 8th
        glyph of "Version 1.09" = the SPACE - its width has no record. */
     {
-        int vi = (int)'V' - (int)g_sfont_first;
+        int vi = version_glyph(0) - (int)g_sfont_first;
         float* r = (float*)(g_sfont_recs + vi * 0x14);
         float wV = 0.0f;
         float mn = 1e30f, mx = -1e30f;
@@ -2147,7 +2194,7 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
             float adv_ve = v[4 * fl] - v[0 * fl];
             float adv_er = v[8 * fl] - v[4 * fl];
             float due = 0.0f;
-            int ei = (int)'e' - (int)g_sfont_first;
+            int ei = version_glyph(1) - (int)g_sfont_first;
             if (ei >= 0 && ei < (int)g_sfont_count &&
                 !IsBadReadPtr((void*)(g_sfont_recs + ei * 0x14), 0x14)) {
                 float* r2 = (float*)(g_sfont_recs + ei * 0x14);
@@ -2360,14 +2407,14 @@ static void refresh_camera(DWORD ctx) {
 static void __thiscall prepare_scene(DWORD scene,DWORD flags) {
     typedef void (__thiscall *Prepare)(DWORD,DWORD);
     refresh_camera(*(DWORD*)(scene+0x40));
-    ((Prepare)HG(0x474d66,0x474d42))(scene,flags);
+    ((Prepare)HGA(0x474d66,0x474d42,0x475106))(scene,flags);
 }
 
 static int prepare_hooked;
 static void patch_scene_prepare(BYTE *exe) {
-    BYTE *call=exe+HG(0x12f118,0x12c7ef);
+    BYTE *call=exe+HGA(0x12f118,0x12c7ef,0x12de58);
     if (prepare_hooked || (DWORD)exe!=0x400000 ||
-        memcmp(call-3,"\x8b\x48\x7c",3) || !calls_target(call,HG(0x474d66,0x474d42))) return;
+        memcmp(call-3,"\x8b\x48\x7c",3) || !calls_target(call,HGA(0x474d66,0x474d42,0x475106))) return;
     DWORD old,ignored,rel=(DWORD)prepare_scene-(DWORD)(call+5);
     if (!VirtualProtect(call+1,4,PAGE_EXECUTE_READWRITE,&old)) return;
     memcpy(call+1,&rel,4);
@@ -2470,7 +2517,7 @@ __attribute__((naked)) static void scene_render_stub(void) {
 
 __attribute__((used, noinline)) static void patch_scene_hook(void* exe) {
     patch_scene_prepare(exe);
-    BYTE* p = (BYTE*)exe + HG(0x7523a,0x75214);
+    BYTE* p = (BYTE*)exe + HGA(0x7523a,0x75214,0x755da);
     DWORD rel = (DWORD)((BYTE*)&scene_render_stub - (p + 5));
     if (p[0] == 0xE9 && *(DWORD*)(p + 1) == rel) return;
     if (memcmp(p,"\x55\x8b\xec\x81\xec\xe8\0\0\0\x56\x57",11)) {
@@ -2493,11 +2540,11 @@ static int info_fx_anchor(DWORD frame) {
     for (int i=0;i<5;i++) {
         if (frame<0x10000 || frame>0x7ffe0000 || IsBadReadPtr((void*)frame,8)) return 0;
         DWORD ret=*(DWORD*)(frame+4), next=*(DWORD*)frame;
-        if (ret==HG(0x6cdb15,0x6c2bc7)) {
+        if (ret==HGA(0x6cdb15,0x6c2bc7,0x6c9c25)) {
             if (next<=frame || next>0x7ffe0000 || IsBadReadPtr((void*)next,8)) return 0;
             DWORD screen=*(DWORD*)(next+4);
-            if (screen==HG(0x7096a2,0x6feac8)) return FX_INFO_PANEL;
-            if (screen!=HG(0x766e6a,0x75b41d)) return 0;
+            if (screen==HGA(0x7096a2,0x6feac8,0x7058b2)) return FX_INFO_PANEL;
+            if (screen!=HGA(0x766e6a,0x75b41d,0x762e8a)) return 0;
             /* 6C4BB3 saves the FX object at [EBP-2334h]. Match the whole
                authored right rectangle, never an animated endpoint. */
             if (!IsBadReadPtr((void*)(frame-0x2334),4)) {
@@ -2509,7 +2556,7 @@ static int info_fx_anchor(DWORD frame) {
             }
             return FX_INFO_PANEL;
         }
-        if (next<=frame || ret<HG(0x6c4919,0x6b9a98) || ret>HG(0x6cc5b4,0x6c16a8)) return 0;
+        if (next<=frame || ret<HGA(0x6c4919,0x6b9a98,0x6c0a29) || ret>HGA(0x6cc5b4,0x6c16a8,0x6c86c4)) return 0;
         frame=next;
     }
     return 0;
@@ -2526,7 +2573,7 @@ static int loading_upscale(int w, int h) {
 static void fit_loading_panel(DWORD quad, int init, float *v) {
     if (IsBadReadPtr((void*)quad, 16)) return;
     DWORD frame = *(DWORD*)quad;
-    DWORD depth = init ? HG(0x140,0x130) : 0x234;
+    DWORD depth = init ? HGA(0x140,0x130,0x130) : 0x234;
     if (frame <= quad || frame-quad < depth || IsBadReadPtr((void*)(frame-depth), depth)) return;
     /* Check both native argument addresses before touching caller locals. */
     /* 1.07's fastcall rectangle saves ECX/EDX in its own frame. */
@@ -2561,10 +2608,10 @@ static void fit_loading_panel(DWORD quad, int init, float *v) {
 
 /* Keep info0 at its authored right anchor (520,0). Only the contents and
    their hit area need the extra inset; it also applies at zero extension. */
-#define INFO_BACKGROUND_RET HG(0x77d512,0x7718b8)
+#define INFO_BACKGROUND_RET HGA(0x77d512,0x7718b8,0x7796f2)
 #define INFO_LEFT_SHIFT (HUD_MARGIN-1.f)
 static int top_info_owner(DWORD owner) {
-    return owner>=HG(0x77ae14,0x76f20f) && owner<=HG(0x77d5a2,0x771948);
+    return owner>=HGA(0x77ae14,0x76f20f,0x776ff4) && owner<=HGA(0x77d5a2,0x771948,0x779782);
 }
 
 static void place_top_info(float *v,DWORD count,int stride,int background) {
@@ -2582,22 +2629,22 @@ static void place_top_info(float *v,DWORD count,int stride,int background) {
 
 __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DWORD stride) {
     /* 0x77E4BA calls the shared helper with XYZ + diffuse, not HUD XYZRHW. */
-    ring_vertices=caller==HG(0x77e4bf,0x772840) && stride==16 && vcount==80 ? verts : 0;
+    ring_vertices=caller==HGA(0x77e4bf,0x772840,0x77a69f) && stride==16 && vcount==80 ? verts : 0;
     if (ring_vertices) return;
     if (!verts || verts < 0x10000) return;
     if (IsBadReadPtr((void*)verts, 8)) return;
     /* owner = the ret into the quad renderer's caller (screen-level fn) */
     if (g_saved_ebp2 > 0x10000 && !IsBadReadPtr((void*)(g_saved_ebp2 + 4), 4)) {
         DWORD owner = *(DWORD*)(g_saved_ebp2 + 4);
-        if ((owner == HG(0x7177bf,0x70c907) || owner == HG(0x7181a7,0x70d2da)) && stride == 20 && vcount == 4 &&
+        if ((owner == HGA(0x7177bf,0x70c907,0x71399d) || owner == HGA(0x7181a7,0x70d2da,0x714382)) && stride == 20 && vcount == 4 &&
             !IsBadReadPtr((void*)verts, 80)) {
-            fit_loading_panel(g_saved_ebp2, owner == HG(0x7177bf,0x70c907), (float*)verts);
+            fit_loading_panel(g_saved_ebp2, owner == HGA(0x7177bf,0x70c907,0x71399d), (float*)verts);
             return;
         }
         DWORD rva2 = owner - 0x400000;        /* v24.43: center the pre-menu loading bar (Start variant):
            FUN_00717BA5 fill (0x717F00) + remain (0x717F76) quads are
            authored at 254..547 in the 800-space -> shift by g_shift */
-        if (g_shift > 1.0f && (rva2 == HG(0x317f05,0x30d042) || rva2 == HG(0x317f7b,0x30d0b3)) &&
+        if (g_shift > 1.0f && (rva2 == HGA(0x317f05,0x30d042,0x3140e0) || rva2 == HGA(0x317f7b,0x30d0b3,0x314156)) &&
             vcount <= 8 && !IsBadReadPtr((void*)verts, stride * vcount)) {
             float* qv = (float*)verts;
             int qf = (int)(stride / 4);
@@ -2620,7 +2667,7 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
            fade the screen behind the yes/no popup. Authored 800 design
            wide -> cover only 0..1440 at 16:9. Extend the right verts to
            the full screen width. */
-        if (g_shift > 1.0f && (rva2 == HG(0x3a5f85,0x399cb4) || rva2 == HG(0x3a5fe7,0x399d11)) &&
+        if (g_shift > 1.0f && (rva2 == HGA(0x3a5f85,0x399cb4,0x3a2170) || rva2 == HGA(0x3a5fe7,0x399d11,0x3a21d2)) &&
             vcount <= 8 && !IsBadReadPtr((void*)verts, stride * vcount)) {
             float* qv = (float*)verts;
             int qf = (int)(stride / 4);
@@ -2637,8 +2684,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
         /* center the left-authored UI containers drawn via the widget
            renderer (call site 0x541EF1):
            - research screen FUN_0075bfa3 (0x75BFA3..0x75D517) */
-        if (g_shift > 1.0f && caller == HG(0x541ef1,0x53f2a8)) {
-            int hit = owner >= HG(0x75bfa3,0x750736) && owner <= HG(0x75d517,0x751c60);
+        if (g_shift > 1.0f && caller == HGA(0x541ef1,0x53f2a8,0x540c31)) {
+            int hit = owner >= HGA(0x75bfa3,0x750736,0x757fe3) && owner <= HGA(0x75d517,0x751c60,0x759557);
             if (hit && vcount <= 32 && !IsBadReadPtr((void*)verts, stride * vcount)) {
                 float* qv = (float*)verts;
                 int qf = (int)(stride / 4);
@@ -2659,8 +2706,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
         }
         /* Center both direct brackets and split scan lines exactly once.
            The latter would otherwise take the BR shift below. */
-        if (caller==HG(0x711d46,0x706ff5) && vcount==2 && stride==0x14 &&
-            owner>=HG(0x6c4919,0x6b9a98) && owner<=HG(0x6cc5b4,0x6c16a8) &&
+        if (caller==HGA(0x711d46,0x706ff5,0x70df56) && vcount==2 && stride==0x14 &&
+            owner>=HGA(0x6c4919,0x6b9a98,0x6c0a29) && owner<=HGA(0x6cc5b4,0x6c16a8,0x6c86c4) &&
             !IsBadReadPtr((void*)verts,2*0x14)) {
             int anchor=info_fx_anchor(g_saved_ebp2);
             if (anchor) {
@@ -2687,8 +2734,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
            the info screen exceptions above - other line users
            (e.g. the BL squad-panel capacity triangles at 0x37F9A4)
            must stay untouched. */
-        if (caller == HG(0x711d46,0x706ff5) && g_exe &&
-            (rva2 == HG(0x2c4a2c,0x2b9bab) || rva2 == HG(0x2c4a50,0x2b9bcf)) &&
+        if (caller == HGA(0x711d46,0x706ff5,0x70df56) && g_exe &&
+            (rva2 == HGA(0x2c4a2c,0x2b9bab,0x2c0b3c) || rva2 == HGA(0x2c4a50,0x2b9bcf,0x2c0b60)) &&
             vcount >= 2 && vcount <= 64 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
             float Wf = (float)*(DWORD*)(g_exe + SCREEN_RVA);
@@ -2722,8 +2769,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
             }
         }
         /* Info production/stat bars go through 712C5E -> 711C0A. */
-        if (caller == HG(0x711d46,0x706ff5) && g_exe &&
-            owner >= HG(0x712c5e,0x707f0c) && owner <= HG(0x712da6,0x708052) &&
+        if (caller == HGA(0x711d46,0x706ff5,0x70df56) && g_exe &&
+            owner >= HGA(0x712c5e,0x707f0c,0x70ee6e) && owner <= HGA(0x712da6,0x708052,0x70efb6) &&
             vcount >= 2 && vcount <= 64 && stride == 20 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
             place_top_info((float*)verts,vcount,5,0);
@@ -2734,7 +2781,7 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
            screen) and FUN_0074d20c (planet production). They are
            authored in the 4:3 box -> +g_shift. The map-label caller
            (FUN_00780fa1 site 0x785449) must NEVER shift. */
-        if (g_shift > 1.0f && caller >= HG(0x712755,0x707a05) && caller <= HG(0x712984,0x707c33) &&
+        if (g_shift > 1.0f && caller >= HGA(0x712755,0x707a05,0x70e965) && caller <= HGA(0x712984,0x707c33,0x70eb94) &&
             !map_owner(owner) &&
             vcount > 0 && vcount <= 64 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
@@ -2780,7 +2827,7 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
            frames above the helper: shift only when the MP screen fn
            (0x7CE33C..0x7CEF09) is in the chain and the map fn
            (0x780FA1..0x787958) is NOT. */
-        if (g_shift > 1.0f && caller >= HG(0x71a9e0,0x70fa70) && caller <= HG(0x71aaa9,0x70fb42) &&
+        if (g_shift > 1.0f && caller >= HGA(0x71a9e0,0x70fa70,0x716b80) && caller <= HGA(0x71aaa9,0x70fb42,0x716c49) &&
             vcount > 0 && vcount <= 16 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
             DWORD f = g_saved_ebp2;
@@ -2976,19 +3023,19 @@ static void scale_icon_at(float* v, DWORD vcount, int fl, float cx, float cy, fl
 static void fit_ui_background(DWORD frame, float *v) {
     if (frame < 0x10054 || IsBadReadPtr((void*)(frame-0x54), 0x64)) return;
     DWORD ret = *(DWORD*)(frame+4);
-    int badge = ret==HG(0x77c90f,0x770cd0) || ret==HG(0x77b754,0x76fb2f) ||
-                ret==HG(0x77c532,0x7708f5) || ret==HG(0x77f3cc,0x773720) ||
-                ret==HG(0x77d2ee,0x7716a5);
+    int badge = ret==HGA(0x77c90f,0x770cd0,0x778aef) || ret==HGA(0x77b754,0x76fb2f,0x777934) ||
+                ret==HGA(0x77c532,0x7708f5,0x778712) || ret==HGA(0x77f3cc,0x773720,0x77b5ac) ||
+                ret==HGA(0x77d2ee,0x7716a5,0x7794ce);
     int hud = badge || ret == INFO_BACKGROUND_RET;
-    int hint = ret == HG(0x717a28,0x70cb6d);
-    int init = ret == HG(0x717845,0x70c98a);
-    int start = ret == HG(0x717eb2,0x70cff1);
-    if (!hud && !hint && !init && !start && ret != HG(0x71822d,0x70d35d)) return;
+    int hint = ret == HGA(0x717a28,0x70cb6d,0x713c05);
+    int init = ret == HGA(0x717845,0x70c98a,0x713a23);
+    int start = ret == HGA(0x717eb2,0x70cff1,0x71408d);
+    if (!hud && !hint && !init && !start && ret != HGA(0x71822d,0x70d35d,0x714408)) return;
     DWORD image = *(DWORD*)(frame-0x54);
     if (init || hint) {
         /* Initial paint also serves ordinary loads and autosaves. */
         DWORD parent = *(DWORD*)frame;
-        DWORD slot=parent-HG(0x140,0x130);
+        DWORD slot=parent-HGA(0x140,0x130,0x130);
         if (parent <= frame || IsBadReadPtr((void*)slot, 4)) return;
         DWORD screen = *(DWORD*)slot;
         if (screen < 0x10000 || IsBadReadPtr((void*)screen, 0x12) || *(int*)(screen+12) == 3) return;
@@ -3138,7 +3185,12 @@ static void patch_rowh_sites(void* exe) {
         0x51d3ab, 0x51e4cf, 0x51ee31, 0x51f87d, 0x527577, 0x52b0f0,
         0x52b12e, 0x70d940, 0x733935, 0x752b7e, 0x750e11, 0x7c235b
     };
-    const DWORD *sites=HG(shared,russian);
+    static const DWORD disc[]={
+        0x500b0d,0x500b4b,0x506786,0x507ac6,0x507afb,0x5166fe,
+        0x51e260,0x51f39f,0x51fd11,0x520796,0x528574,0x52c717,
+        0x52c755,0x7149f4,0x73adb3,0x75a492,0x7586dd,0x7cadc3
+    };
+    const DWORD *sites=HGA(shared,russian,disc);
     for (int i = 0; i < 18; i++) {
         BYTE* p = (BYTE*)exe + (sites[i] - 0x400000);
         if (calls_target(p,(DWORD)g_rowh_real)) write_call(p,wrap_rowh_call);
@@ -3192,7 +3244,7 @@ __attribute__((used, noinline)) static unsigned int techhit_c(DWORD node) {
     xy[0] = x - g_tech_mouse_shift;
     xy[1] = y;
     typedef unsigned int (__thiscall *HitTest)(DWORD,float*);
-    return ((HitTest)HG(0x9e15bc,0x9cfe5c))(obj,xy);
+    return ((HitTest)HGA(0x9e15bc,0x9cfe5c,0x9dca7c))(obj,xy);
 }
 
 __attribute__((naked)) static void techhit_stub(void) {
@@ -3205,7 +3257,7 @@ __attribute__((naked)) static void techhit_stub(void) {
 }
 
 static void patch_techhit(void* exe) {
-    BYTE* p = (BYTE*)exe + HG(0x3d7cb5,0x3cb043);
+    BYTE* p = (BYTE*)exe + HGA(0x3d7cb5,0x3cb043,0x3d3aa5);
     if (p[0] == 0xE9) return;
     if (p[0] != 0x55 || p[1] != 0x8B || p[2] != 0xEC) {
         return;
@@ -3227,7 +3279,8 @@ __attribute__((naked)) static void wrap_setrect107(void) {
 static void patch_setrect_sites(void* exe) {
     static const DWORD shared[5] = { 0x43cff9, 0x4474a2, 0x517996, 0x5208ee, 0x7ddf79 };
     static const DWORD russian[5] = { 0x43d385, 0x447803, 0x51519e, 0x51e1b4, 0x7d1290 };
-    const DWORD *sites=HG(shared,russian);
+    static const DWORD disc[5] = {0x43d1d9,0x447647,0x5160b6,0x51f07e,0x7d9d69};
+    const DWORD *sites=HGA(shared,russian,disc);
     for (int i = 0; i < 5; i++) {
         BYTE* p = (BYTE*)exe + (sites[i] - 0x400000);
         if (calls_target(p,(DWORD)g_setrect_real)) write_call(p,HG(wrap_setrect,wrap_setrect107));
@@ -3376,7 +3429,7 @@ __attribute__((naked)) static void grid_markb_stub(void) {
 }
 
 static void patch_grid_fns(void* exe) {
-    const DWORD sites[]={HG(0x77ed6a,0x7730c5),HG(0x77edde,0x773139),HG(0x77ee70,0x7731cb)};
+    const DWORD sites[]={HGA(0x77ed6a,0x7730c5,0x77af4a),HGA(0x77edde,0x773139,0x77afbe),HGA(0x77ee70,0x7731cb,0x77b050)};
     static const void* stubs[3] = { &grid_mark_stub, &grid_markb_stub, &grid_check_stub };
     static int done = 0;
     for (int i = 0; i < 3; i++) {
@@ -3415,9 +3468,9 @@ static void fly_measure(DWORD frame) {
         if (IsBadReadPtr((void*)(frame-0x10),0x18)) return;
         DWORD next=*(DWORD*)frame;
         if (next<=frame || next>=0x7ffe0000) return;
-        if (*(DWORD*)(frame+4)==HG(0x4efae9,0x4eea65)) {
+        if (*(DWORD*)(frame+4)==HGA(0x4efae9,0x4eea65,0x4ef82d)) {
             /* Parent is 4EF060: number of split lines and widget return. */
-            if (IsBadReadPtr((void*)(next-0x14),0x1c) || *(DWORD*)(next+4)!=HG(0x536cdc,0x5342c7)) return;
+            if (IsBadReadPtr((void*)(next-0x14),0x1c) || *(DWORD*)(next+4)!=HGA(0x536cdc,0x5342c7,0x535a1c)) return;
             DWORD lines=*(DWORD*)(next-0x14);
             float pitch=*(float*)(frame-0x10);
             if (lines<20 || lines>21 || !(pitch>=8 && pitch<=24)) return;
@@ -3432,8 +3485,8 @@ static void fly_measure(DWORD frame) {
    the floating origin. Center Exo's common cap band (rows 8..35 of 48)
    against the actual inner frame. Descenders keep their normal baseline. */
 static void align_map_label(DWORD owner,DWORD frame,float *v,DWORD count,DWORD stride) {
-    /* 1.07 uses the alternate text path and stock Cyrillic atlas. */
-    if (g_ru107 || (owner!=0x784cab && owner!=0x784e48 && owner!=0x784eb0)) return;
+    /* The two native Russian builds use a different label path. */
+    if (g_ru107 || g_disc || (owner!=0x784cab && owner!=0x784e48 && owner!=0x784eb0)) return;
     if (!g_exe || frame<0x10200 || stride!=28 || count<4 || count%4 ||
         IsBadReadPtr((void*)(frame-0x1fc),12)) return;
     int top=*(int*)(frame-0x1fc),bottom=*(int*)(frame-0x1f4);
@@ -3447,6 +3500,50 @@ static void align_map_label(DWORD owner,DWORD frame,float *v,DWORD count,DWORD s
     for (DWORD i=0;i<count;i++) v[i*7+1]+=dy;
 }
 
+/* Job has decorative ASCII but ordinary Cyrillic. Use the small HUD face
+   for the entire formatted status (including digits, hyphen and brackets).
+   Change only the two format arguments, never the shared font or decoder. */
+static int status_sima;
+static void patch_status_font(BYTE *exe) {
+    static const char old[]="#fjob##w800##acenter##c255,100,100,%d#%s";
+    static const char small[]="#fsima##w800##acenter##c255,100,100,%d#%s";
+    if (!hg_loi(exe) || (!g_ru107 && !g_disc && memcmp(exe+0xf25ee,"\x0f\xb6\x4d\x97",4))) return;
+    const DWORD sites[]={HGA(0x71a065,0x70f154,0x716240),HGA(0x77fdef,0x77404b,0x77bee8)};
+    const DWORD formats[]={HGA(0xc286e0,0xc11cf0,0xc211d8),HGA(0xc2d974,0xc16f74,0xc2645c)};
+    DWORD prev[2],unused,ptr=(DWORD)small;
+    int n=0;
+    for (;n<2;n++) {
+        BYTE *p=(BYTE*)sites[n];
+        if (*p!=0x68 || memcmp(p+1,&formats[n],4) || memcmp((void*)formats[n],old,sizeof(old)) ||
+            !calls_target(p+9,HGA(0x58bac5,0x587d72,0x589c72)) ||
+            !VirtualProtect(p+1,4,PAGE_EXECUTE_READWRITE,&prev[n])) break;
+    }
+    status_sima=n==2;
+    while (n) {
+        BYTE *p=(BYTE*)sites[--n]+1;
+        if (status_sima) {
+            memcpy(p,&ptr,4);
+            FlushInstructionCache(GetCurrentProcess(),p,4);
+        }
+        VirtualProtect(p,4,prev[n],&unused);
+    }
+    log_line(status_sima ? "HUD: Russian pause and speed use sima\n" : "HUD: status format mismatch\n");
+}
+
+/* Transform all runs around the same #w800# center, even if the renderer
+   submits the numeric prefix separately from the translated words. */
+static int fit_status_caption(DWORD owner,float *v,DWORD count,int stride) {
+    if (!status_sima || !g_exe || (owner!=HGA(0x77fe49,0x7740a5,0x77bf42) && owner!=HGA(0x71a0b4,0x70f1a3,0x71628f))) return 0;
+    const DWORD *size=(const DWORD *)(g_exe+SCREEN_RVA);
+    float sy=size[1]/600.f, cx=size[0]*.5f, cy=20.f*sy;
+    if (sy<=0 || cx<=0) return 0;
+    for (DWORD i=0;i<count;i++,v+=stride) {
+        v[0]=cx+(v[0]-400.f*sy)*1.1f;
+        v[1]=cy+(v[1]-12.f*sy)*1.1f;
+    }
+    return 1;
+}
+
 /* 4728e = indexed quads (queue text + font-atlas icons).
    Shift ONLY the text queue path (0x38670..0x398D0). Tooltips
    (FUN_00553274), map labels (FUN_00780fa1), the BL squad panel
@@ -3456,16 +3553,16 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
     soft_tag(caller,verts);
     if (!verts || verts < 0x10000) return;
     if (vcount < 1) return;
-    if (caller==HG(0x4e929f,0x4e85ab)) return; /* already projected */
+    if (caller==HGA(0x4e929f,0x4e85ab,0x4e909f)) return; /* already projected */
     if (vcount > 4096) vcount = 4096;
     if (IsBadReadPtr((void*)verts, stride * vcount)) return;
     float* v = (float*)verts;
     int fl = (int)(stride / 4);
     if (fl < 3) fl = 7;
     DWORD rva = caller - 0x400000;
-    if (rva == HG(0x4ef9e,0x4f37d) && vcount == 4 && stride == 0x1C)
+    if (rva == HGA(0x4ef9e,0x4f37d,0x4f1ce) && vcount == 4 && stride == 0x1C)
         fit_ui_background(g_saved_ebp, v);
-    int is_queue = rva >= HG(0x38670,0x389fe) && rva <= HG(0x398d0,0x39c50);
+    int is_queue = rva >= HGA(0x38670,0x389fe,0x38880) && rva <= HGA(0x398d0,0x39c50,0x39b20);
     if (is_queue) {
         /* our own version-suffix text batch - no shift rules may touch
            it (its x is computed from the version text's final on-screen
@@ -3486,7 +3583,8 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
         }
         DWORD owner_frame = 0;
         DWORD owner = walk_owner_ret(&owner_frame);
-        int popup_rows = owner==HG(0x52a188,0x527916) || owner==HG(0x52a1fd,0x52798b);
+        if (fit_status_caption(owner,v,vcount,fl)) return;
+        int popup_rows = owner==HGA(0x52a188,0x527916,0x528918) || owner==HGA(0x52a1fd,0x52798b,0x52898d);
         if (settings_left>0 && popup_rows) {
             settings_align_batch(v,vcount,fl,minx,maxx);
             return;
@@ -3495,7 +3593,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            0x536A0F saves the text widget's this at [EBP-0xD0]. Match the
            HUD's actual widget so other labels using this renderer still shift. */
         if (g_shift > 1.0f && g_exe && owner_frame &&
-            (owner == HG(0x536cdc,0x5342c7) || owner == HG(0x5374c8,0x5349df))) {
+            (owner == HGA(0x536cdc,0x5342c7,0x535a1c) || owner == HGA(0x5374c8,0x5349df,0x536208))) {
             DWORD hud = *(DWORD*)(g_exe + HUD_RVA);
             DWORD slot = owner_frame-HG(0xd0,0xd4);
             if (hud >= 0x10000 && !IsBadReadPtr((void*)hud, 0x4C) &&
@@ -3545,14 +3643,14 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 ox = *(float*)(obj + 0x24);
             }
         }
-        int squad_all = owner >= HG(0x77efc8,0x773323) && owner <= HG(0x780c82,0x774eb7);
-        int hud_centered = (owner >= HG(0x77efc8,0x773323) && owner <= HG(0x780fa1,0x7751ba) && ox>100.f) || squad_all;
+        int squad_all = owner >= HGA(0x77efc8,0x773323,0x77b1a8) && owner <= HGA(0x780c82,0x774eb7,0x77cd7a);
+        int hud_centered = (owner >= HGA(0x77efc8,0x773323,0x77b1a8) && owner <= HGA(0x780fa1,0x7751ba,0x77d084) && ox>100.f) || squad_all;
         /* v62: the BL panel "Max" capacity labels (owners 0x77FB2D/
            0x77FB87/0x77FBE1). The squad range skips the general shift
            so they stay at the authored left edge; the user wants them
            +10 physical px right (10*(Hf/1080) game px). */
-        int is_max_label = owner==HG(0x77fb2d,0x773da3) || owner==HG(0x77fb87,0x773dfd) ||
-                           owner==HG(0x77fbe1,0x773e57);
+        int is_max_label = owner==HGA(0x77fb2d,0x773da3,0x77bc37) || owner==HGA(0x77fb87,0x773dfd,0x77bc91) ||
+                           owner==HGA(0x77fbe1,0x773e57,0x77bceb);
         /* option-popup rows: FUN_0052a0e0 draws its rows via two
            funnel calls (rets 0x52A188/0x52A1FD) and is called ONLY by
            the popup renderer FUN_00525e9e. The popup OBJECT's x is
@@ -3580,7 +3678,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            ox~0) stays centered. */
         int msg_fly = (widget_owner(owner) &&
                        ox >= 5.0f && ox <= 20.0f);
-        if (fly_enabled && owner==HG(0x536cdc,0x5342c7) && ox==10.0f) fly_measure(g_saved_ebp);
+        if (fly_enabled && owner==HGA(0x536cdc,0x5342c7,0x535a1c) && ox==10.0f) fly_measure(g_saved_ebp);
         /* v30 REMOVED in v60: the BL ship-list text shift (owner 0x77F162)
            is superseded - the ship-panel scene view shift moves the ships
            and the names follow the projection; the old -g_shift would
@@ -3693,7 +3791,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
                 float dx0 = (mnx - g_shift) / sx;
                 float dy0 = mny / sy;
-                if (owner == HG(0x3d4870,0x7c7afa) ||
+                if (owner == HGA(0x3d4870,0x7c7afa,0x7d06a1) ||
                     (dx0 >= 630.0f && dx0 <= 665.0f &&
                      dy0 >= 565.0f && dy0 <= 595.0f &&
                      (mxy - mny) < 60.0f * (Hf / 1080.0f) &&
@@ -3711,10 +3809,9 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                        inside only succeeds for a 'V' first glyph. */
                     int ver_match = (g_sfont == 0);
                     if (g_sfont && !IsBadReadPtr((void*)g_sfont_recs, 0x14)) {
-                        static const int lead[3] = { 'V', 'e', 'r' };
                         ver_match = 1;
                         for (int q = 0; q < 3; q++) {
-                            int gi = lead[q] - (int)g_sfont_first;
+                            int gi = version_glyph(q) - (int)g_sfont_first;
                             if (gi < 0 || gi >= (int)g_sfont_count) { ver_match = 0; break; }
                             float* r = (float*)(g_sfont_recs + gi * 0x14);
                             if (IsBadReadPtr((void*)r, 0x14)) { ver_match = 0; break; }
@@ -3746,7 +3843,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            asteroid-cloud sprite shares the draw signature but is
            rendered from the game view - the chain check keeps it
            untouched (user-verified absent in v38). */
-        if (rva == HG(0xebdbb,0xeb036) && vcount == 12) {
+        if (rva == HGA(0xebdbb,0xeb036,0xebbbb) && vcount == 12) {
             float mnx = 1e30f, mxx = -1e30f, mny = 1e30f, mxy = -1e30f;
             DWORD i;
             for (i = 0; i < vcount; i++) {
@@ -3797,7 +3894,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            single-glyph batch signature. */
         if (g_shift > 1.0f && vcount >= 4 && vcount <= 16 && stride == 0x1c) {
             DWORD cowner = walk_owner_ret(NULL);
-            if (cowner >= HG(0x5074c9,0x5060db) && cowner <= HG(0x507cf7,0x506874)) {
+            if (cowner >= HGA(0x5074c9,0x5060db,0x50711e) && cowner <= HGA(0x507cf7,0x506874,0x5078ca)) {
                 float mnx = 1e30f, mxx = -1e30f;
                 DWORD i2;
                 for (i2 = 0; i2 < vcount; i2++) {
@@ -3819,7 +3916,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            FUN_005311b4 (scrollbar slider, 0x5311B4..0x5317D5).
            World/map icons (FUN_00780fa1) and the cursor stay; the map
            icons get SCALED (see above) but never shifted. */
-        if (rva >= HG(0x4ecd6,0x4f0d4) && rva <= HG(0x4f22a,0x4f61f)) {
+        if (rva >= HGA(0x4ecd6,0x4f0d4,0x4ef06) && rva <= HGA(0x4f22a,0x4f61f,0x4f45a)) {
             DWORD iowner = walk_owner_ret(NULL);
             /* 717243 paints both buffers before 717BA5 updates the panel.
                Pair each 800-space label with its progress draw so no
@@ -3827,10 +3924,10 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
             if (g_shift > 1.0f && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 0x10), 8)) {
                 DWORD lret = *(DWORD*)(g_saved_ebp + 4) - 0x400000;
-                if (lret == HG(0x31797b,0x30cac0) || lret == HG(0x3184c4,0x30d5ea) ||
-                    lret == HG(0x3178e7,0x30ca2c) || lret == HG(0x318430,0x30d556) ||
-                    lret == HG(0x317aa7,0x30cbec) || lret == HG(0x31856b,0x30d692) ||
-                    lret == HG(0x317ffd,0x30d132)) {
+                if (lret == HGA(0x31797b,0x30cac0,0x313b59) || lret == HGA(0x3184c4,0x30d5ea,0x31469f) ||
+                    lret == HGA(0x3178e7,0x30ca2c,0x313ac5) || lret == HGA(0x318430,0x30d556,0x31460b) ||
+                    lret == HGA(0x317aa7,0x30cbec,0x313c84) || lret == HGA(0x31856b,0x30d692,0x314746) ||
+                    lret == HGA(0x317ffd,0x30d132,0x3141d8)) {
                     DWORD i;
                     float mnx = 1e30f, mxx = -1e30f;
                     for (i = 0; i < vcount; i++) {
@@ -3851,7 +3948,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                thumbs lag 240px behind -> shift them too. */
             if (g_shift > 1.0f && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 4), 4) &&
-                *(DWORD*)(g_saved_ebp + 4) == HG(0x50dcf2,0x50b510)) {
+                *(DWORD*)(g_saved_ebp + 4) == HGA(0x50dcf2,0x50b510,0x50c5f2)) {
                 DWORD i;
                 for (i = 0; i < vcount; i++) {
                     v[i * fl] += g_shift;
@@ -3863,9 +3960,9 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                widgets (observed: the quit dialog box + Yes/No buttons;
                regular menu/HUD icons use other renderers), and they are
                authored in the 800-space -> shift left-box draws. */
-            if (g_shift > 1.0f && rva == HG(0x4ef9e,0x4f37d) && g_saved_ebp > 0x10000 &&
+            if (g_shift > 1.0f && rva == HGA(0x4ef9e,0x4f37d,0x4f1ce) && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 4), 4) &&
-                *(DWORD*)(g_saved_ebp + 4) == HG(0x50f58d,0x50cd94)) {
+                *(DWORD*)(g_saved_ebp + 4) == HGA(0x50f58d,0x50cd94,0x50de8d)) {
                 DWORD i;
                 float mnx = 1e30f, mxx = -1e30f;
                 for (i = 0; i < vcount; i++) {
@@ -3893,12 +3990,12 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                the icon origin (design coords). Exact call-site checks
                only - no frame walking (a broad owner range caught
                unrelated draws, e.g. the scrollbar slider). */
-            if (rva == HG(0x4ef9e,0x4f37d) && g_saved_ebp > 0x10000 &&
+            if (rva == HGA(0x4ef9e,0x4f37d,0x4f1ce) && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 0x10), 8)) {
                 DWORD eret = *(DWORD*)(g_saved_ebp + 4);
-                int map_icon=eret==HG(0x780b24,0x774d5a) || eret==HG(0x782df9,0x776fe0);
-                if (eret==HG(0x43520f,0x435690) || eret==HG(0x53137d,0x52ea13) || map_icon) {
-                    if (eret==HG(0x43520f,0x435690)) {
+                int map_icon=eret==HGA(0x780b24,0x774d5a,0x77cc1c) || eret==HGA(0x782df9,0x776fe0,0x77ef21);
+                if (eret==HGA(0x43520f,0x435690,0x43542f) || eret==HGA(0x53137d,0x52ea13,0x5300bd) || map_icon) {
+                    if (eret==HGA(0x43520f,0x435690,0x43542f)) {
                         /* cursor: origin-anchored (tip stays at mouse) */
                         scale_icon_quads(g_saved_ebp, v, vcount, fl, g_cfg_cursor_scale);
                     }
@@ -3928,7 +4025,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
             if (g_exe && top_info_owner(iowner))
                 place_top_info(v,vcount,fl,iowner==INFO_BACKGROUND_RET);
             int do_icon = (planet_owner(iowner) ||
-                           (iowner >= HG(0x5311b4,0x52e84b) && iowner <= HG(0x5317d5,0x52ee68)) ||
+                            (iowner >= HGA(0x5311b4,0x52e84b,0x52fef4) && iowner <= HGA(0x5317d5,0x52ee68,0x530515)) ||
                            /* v42: MP setup screen (FUN_007ce33c +
                               FUN_007cec54, 0x7ce33c..0x7cef09): empire/team
                               icons of the player rows, authored in the
@@ -3937,7 +4034,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                            /* v42: MP map-settings row (FUN_007c3968,
                               0x7c3968..0x7c4d7a, called from FUN_007b957a):
                               the 3 setting icons at design x 535/600/675 */
-                           (iowner >= HG(0x7c3968,0x7b71e2) && iowner <= HG(0x7c4d7a,0x7b85ca)));
+                            (iowner >= HGA(0x7c3968,0x7b71e2,0x7bfa94) && iowner <= HGA(0x7c4d7a,0x7b85ca,0x7c0ea6)));
             if (do_icon && g_shift > 1.0f) {
                 DWORD i;
                 float minx = 1e30f, maxx = -1e30f;
@@ -3953,13 +4050,13 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
-        else if (rva == HG(0x4f2d4,0x4f691) && g_saved_ebp > 0x10000) {
+        else if (rva == HGA(0x4f2d4,0x4f691,0x4f504) && g_saved_ebp > 0x10000) {
             /* efac path (4728e call 0x44F2CF): the scrollbar slider's
                alt path (44f648 direct, ret 0x53140F).
                g_saved_ebp = efac's ebp; [g_saved_ebp] = 44f648's ebp. */
             DWORD cb = *(DWORD*)g_saved_ebp;
             if (cb > 0x10000 && !IsBadReadPtr((void*)(g_saved_ebp + 0x10), 8) &&
-                !IsBadReadPtr((void*)(cb + 4), 4) && *(DWORD*)(cb + 4) == HG(0x53140f,0x52eaa5)) {
+                !IsBadReadPtr((void*)(cb + 4), 4) && *(DWORD*)(cb + 4) == HGA(0x53140f,0x52eaa5,0x53014f)) {
                 scale_icon_center(v, vcount, fl, g_cfg_icon_scale);
                 if (g_shift > 1.0f) {
                     DWORD i2;
@@ -3980,7 +4077,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                FUN_0050f465 = 0x50F5E7): same centering as the ecd6 path */
             else if (g_shift > 1.0f && cb > 0x10000 &&
                      !IsBadReadPtr((void*)(g_saved_ebp + 0x10), 8) &&
-                     !IsBadReadPtr((void*)(cb + 4), 4) && *(DWORD*)(cb + 4) == HG(0x50f5e7,0x50cdee)) {
+                     !IsBadReadPtr((void*)(cb + 4), 4) && *(DWORD*)(cb + 4) == HGA(0x50f5e7,0x50cdee,0x50dee7)) {
                 DWORD i2;
                 float minx = 1e30f, maxx = -1e30f;
                 for (i2 = 0; i2 < vcount; i2++) {
@@ -4116,7 +4213,7 @@ __attribute__((naked)) static void slide_click_stub(void) {
 }
 
 static void patch_slide_click(void* exe) {
-    BYTE* p = (BYTE*)exe + HG(0x10e3ce,0x10bbe4);
+    BYTE* p = (BYTE*)exe + HGA(0x10e3ce,0x10bbe4,0x10ccce);
     if (p[0] == 0xE9) return;
     if (p[0] != 0xDB || p[1] != 0x45 || p[2] != 0x14 ||
         p[3] != 0xD8 || p[4] != 0x65 || p[5] != 0xE8) {
@@ -4157,7 +4254,7 @@ __attribute__((used, noinline)) static DWORD msg_strip_get(void) {
    transforms. The widget-specific exceptions are in pick_expand_a. */
 __attribute__((used, noinline)) static int pick_span_kind(DWORD this_, float y) {
     if (!this_ || !g_exe || IsBadReadPtr((void*)this_, 0x40)) return 0;
-    float div = *(float*)(g_exe + HG(0x72e418,0x7193f8));
+    float div = *(float*)(g_exe + HGA(0x72e418,0x7193f8,0x7283f8));
     if (div < 0.01f || div > 100000.0f) return 0;
     int count = *(int*)(this_ + 0x34);
     int row = (int)(y / div);
@@ -4198,7 +4295,7 @@ __attribute__((used, noinline)) static int pick_span_kind(DWORD this_, float y) 
    v84's purely geometric y<92.3 dead-zone killed them. */
 static int row_has_span(DWORD this_, float y, unsigned left, unsigned right) {
     if (!this_ || !g_exe || IsBadReadPtr((void*)this_, 0x40)) return 0;
-    float div = *(float*)(g_exe + HG(0x72e418,0x7193f8));
+    float div = *(float*)(g_exe + HGA(0x72e418,0x7193f8,0x7283f8));
     if (div < 0.01f || div > 100000.0f) return 0;
     int count = *(int*)(this_ + 0x34);
     int row = (int)(y / div);
@@ -4442,7 +4539,7 @@ static __attribute__((used, noinline)) void rotation_sens_entry(DWORD battle) {
     float sx = *(float*)(battle + 0x90);
     float sy = *(float*)(battle + 0x94);
     if (sx < 0.0f || sx > 4000.0f || sy < 0.0f || sy > 4000.0f) return;
-    DWORD drv = (DWORD)(*(int(*)())HG(0x4f42fb,0x4f2da9))();
+    DWORD drv = (DWORD)(*(int(*)())HGA(0x4f42fb,0x4f2da9,0x4f3f1b))();
     if (!drv || IsBadReadPtr((void*)(drv + 0x2c), 8)) return;
     int ix = *(int*)(drv + 0x2c);
     int iy = *(int*)(drv + 0x30);
@@ -4461,14 +4558,14 @@ static void patch_rotation_sens_entry(void* exe) {
     if (done) return;
     if (g_rotation_sens > 0.999f && g_rotation_sens < 1.001f) { done = 1; return; } /* no-op */
     const BYTE want[]={0x55,0x8b,0xec,0x81,0xec,g_rotation_frame,0,0,0};
-    patch_mid(exe,HG(0x78fb7e,0x783c41),stub_rotation_entry,want,sizeof(want),"rotation-sens");
+    patch_mid(exe,HGA(0x78fb7e,0x783c41,0x78bd69),stub_rotation_entry,want,sizeof(want),"rotation-sens");
     done = 1;
 }
 
 static void patch_rotation_smooth(void* exe) {
     static int done = 0;
     if (done) return;
-    BYTE *pitch=(BYTE*)exe+HG(0x390052,0x3840ec), *rotate=(BYTE*)exe+HG(0x3900ba,0x38414f);
+    BYTE *pitch=(BYTE*)exe+HGA(0x390052,0x3840ec,0x38c23d), *rotate=(BYTE*)exe+HGA(0x3900ba,0x38414f,0x38c2a5);
     if (!calls_target(pitch,(DWORD)g_rotation_pitch_real) || !calls_target(rotate,(DWORD)g_rotation_rotate_real)) return;
     done=write_call(pitch,wrap_rotation_pitch) && write_call(rotate,wrap_rotation_rotate);
     if (done) log_line("== rotation-boost: pitch and rotate wrapped ==\n");
@@ -4493,9 +4590,9 @@ static void patch_pick_sites(void* exe) {
     static int done = 0;
     if (done) return;
     done = 1;
-    patch_call_site(exe,HG(0x14f035,0x14b8ed),wrap_pick_a,"pickA");
-    patch_call_site(exe,HG(0x13572b,0x132d22),wrap_pick_a,"pickB");
-    patch_call_site(exe,HG(0x2cda1f,0x2c2add),wrap_box,"boxhit");
+    patch_call_site(exe,HGA(0x14f035,0x14b8ed,0x14d3c5),wrap_pick_a,"pickA");
+    patch_call_site(exe,HGA(0x13572b,0x132d22,0x13446b),wrap_pick_a,"pickB");
+    patch_call_site(exe,HGA(0x2cda1f,0x2c2add,0x2c9b2f),wrap_box,"boxhit");
 }
 
 /* 714A4C has already integrated 15 * elapsed seconds into HUD+1E4h.
@@ -4534,6 +4631,14 @@ static int fly_site_ok(const BYTE *exe) {
         0x8b,0x85,0x18,0xff,0xff,0xff,0xd9,0x80,0xe4,1,0,0,0xd8,0x1d,0x78,0xab,0xb3,0,
         0xdf,0xe0,0x25,0,0x41,0,0,0x0f,0x85,0xb7,0,0,0,0x8b,0x8d,0x18,0xff,0xff,0xff,
         0xc7,0x81,0xe4,1,0,0,0,0,0,0,0x33,0xd2,0x85,0xd2};
+    if (g_disc) {
+        BYTE check[sizeof(update)];
+        memcpy(check,update,sizeof(check));
+        memcpy(check+2,"\x9c\x07\xb3\0",4);
+        memcpy(check+0x2f,"\x58\x4b\xb3\0",4);
+        return !memcmp(exe+0x310c41,check,sizeof(check)) && !memcmp(exe+0x310d38,"\xeb\x11",2) &&
+               !memcmp(exe+0xef828,"\xe8\x6e\x0f\x00\x00",5);
+    }
     return !memcmp(exe+0x314a31,update,sizeof(update)) && !memcmp(exe+0x314b28,"\xeb\x11",2) &&
            !memcmp(exe+0xefae4,"\xe8\x6e\x0f\x00\x00",5);
 }
@@ -4546,13 +4651,13 @@ static int fly_site_ok(const BYTE *exe) {
    no-argument HUD method. Return before the TGA filename scan and readback. */
 static void disable_native_screenshot(BYTE *exe) {
     if (!hg_loi(exe)) return;
-    BYTE *entry=exe+HG(0x3a2c59,0x396a44);
+    BYTE *entry=exe+HGA(0x3a2c59,0x396a44,0x39ee44);
     DWORD old,unused;
     if (memcmp(entry,"\x55\x8b\xec\x6a\xff\x68",6) ||
-        memcmp(entry+6,HG("\x85\xf9\xaf\x00","\x10\xb0\xae\x00"),4) ||
-        memcmp(entry+0x3b,HG("\x68\xa4\xe4\xc2\x00","\x68\xa4\x7a\xc1\x00"),5) ||
-        memcmp(exe+HG(0x82e4a4,0x817aa4),"screenshots/Haegemonia_%03d.tga",32) ||
-        memcmp(exe+HG(0x3a2d30,0x396b09),"\x8b\xe5\x5d\xc3",4) ||
+        memcmp(entry+6,HGA("\x85\xf9\xaf\x00","\x10\xb0\xae\x00","\x50\xa1\xaf\x00"),4) ||
+        memcmp(entry+0x3b,HGA("\x68\xa4\xe4\xc2\x00","\x68\xa4\x7a\xc1\x00","\x68\x8c\x6f\xc2\x00"),5) ||
+        memcmp(exe+HGA(0x82e4a4,0x817aa4,0x826f8c),"screenshots/Haegemonia_%03d.tga",32) ||
+        memcmp(exe+HGA(0x3a2d30,0x396b09,0x39ef1b),"\x8b\xe5\x5d\xc3",4) ||
         !VirtualProtect(entry,1,PAGE_EXECUTE_READWRITE,&old)) {
         log_line("Native screenshot: could not disable TGA capture\n");
         return;
@@ -4587,9 +4692,12 @@ static void crash_write(const char *text) {
 /* Worker only, after early startup. Never unload a
    successful module: installed game callbacks point into it until exit. */
 static const NxRemaster *load_remaster(int new_ini) {
+    if (!nx_edition(hg_loi(g_exe))) {
+        log_line("== Base only: skipping Remaster; requires LOI 1.09 ==\n");
+        return NULL;
+    }
     char path[MAX_PATH];
-    if (!hg_loi(g_exe) || !g_cfg_path[0] ||
-        !game_file(path,NX_REMASTER_DLL)) return NULL;
+    if (!g_cfg_path[0] || !game_file(path,NX_REMASTER_DLL)) return NULL;
     if (GetFileAttributesA(path)==INVALID_FILE_ATTRIBUTES && GetLastError()==ERROR_FILE_NOT_FOUND) {
         log_line("== Base only: " NX_REMASTER_DLL " absent ==\n");
         return NULL;
@@ -4629,7 +4737,7 @@ static LONG WINAPI g_crash_filter(PEXCEPTION_POINTERS ep) {
             "code=0x%08lX addr=0x%08lX module=%s base=%08lX RVA=%08lX eip=%08lX esp=%08lX\r\n"
             "game=%08lX d3d8=%08lX nxremaster=%08lX\r\n",
             t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,GetCurrentProcessId(),GetCurrentThreadId(),
-            HG_BUILD_ID,g_ru107?"RU107":hg_loi(g_exe)==HG_GOG?"GOG":"Steam",crash_revision,
+            HG_BUILD_ID,g_disc?"RU1C":g_ru107?"RU107":hg_loi(g_exe)==HG_GOG?"GOG":"Steam",crash_revision,
             code,addr,base==(DWORD)g_exe?"game":base==crash_core?"d3d8":base && base==crash_module?"nxremaster":"other",
             base,addr-base,eip,esp,(DWORD)g_exe,crash_core,crash_module);
         if ((code==EXCEPTION_ACCESS_VIOLATION || code==EXCEPTION_IN_PAGE_ERROR) && ep->ExceptionRecord->NumberParameters>=2)
@@ -4677,6 +4785,17 @@ static LONG WINAPI g_crash_filter(PEXCEPTION_POINTERS ep) {
             crash_write(cb2);
         }
         if (crash_log!=INVALID_HANDLE_VALUE) FlushFileBuffers(crash_log);
+        /* Best effort after persisting the report. Only share the image's
+           basename, never the player's installation path. */
+        if (fault.Type==MEM_IMAGE && base && base!=(DWORD)g_exe && base!=crash_core && base!=crash_module) {
+            char path[MAX_PATH];
+            DWORD n=GetModuleFileNameA((HMODULE)base,path,sizeof(path));
+            if (n && n<sizeof(path)) {
+                const char *name=strrchr(path,'\\');
+                snprintf(buf,sizeof(buf),"   fault_image=%s\r\n",name ? name+1 : path);
+                crash_write(buf);
+            }
+        }
         InterlockedExchange(&crash_active,0);
     }
     return EXCEPTION_CONTINUE_SEARCH;
@@ -4694,7 +4813,8 @@ static BOOL CALLBACK early_start(PINIT_ONCE once,PVOID param,PVOID *context) {
     }
     log_line("== hook DLL loaded (" HG_BUILD_ID ") ==\n");
     open_crash_log();
-    log_line(g_ru107 ? "== LOI: Russian 1.07 Hgm.exe (native flare occlusion) ==\n" :
+    log_line(g_disc ? "== LOI: Russian 1C disc Hgm.exe (native flare occlusion) ==\n" :
+             g_ru107 ? "== LOI: Russian 1.07 Hgm.exe (native flare occlusion) ==\n" :
              hg_loi(exe)==HG_GOG ? "== LOI: GOG Hgm.exe (native flare occlusion) ==\n" :
                                    "== LOI: Steam Game.exe ==\n");
     log_line(quality_installed ? "Graphics: native quality locked at maximum\n" :
@@ -4758,10 +4878,11 @@ static DWORD WINAPI worker(LPVOID arg) {
     patch_lobby_transfer(g_exe);
     disable_native_screenshot(g_exe);
     patch_cinematic(g_exe);
+    patch_status_font(g_exe);
     if (hg_loi(g_exe)) {
         if (fly_site_ok(g_exe)) {
             static const BYTE load[]={0xd9,0x80,0xe4,1,0,0};
-            patch_mid(g_exe,HG(0x714a58,0x709c3e),fly_roll,load,sizeof(load),"floating message scroll");
+            patch_mid(g_exe,HGA(0x714a58,0x709c3e,0x710c68),fly_roll,load,sizeof(load),"floating message scroll");
             fly_enabled=1;
         } else log_line("Floating messages: unexpected HUD layout, keeping native scroll\n");
     }
@@ -4798,6 +4919,19 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
         HgEdition edition=hg_loi(exe);
         if (!edition) return TRUE;
         g_ru107=edition==HG_RU107;
+        g_disc=edition==HG_DISC;
+        if (g_disc) {
+            g_rowh_real=(void*)0x4f1ef2;
+            popup_row_ret=0x528579;
+            g_setrect_real=(void*)0x4487f3;
+            g_orig_pick=(void*)0x550035;
+            g_orig_box=(void*)0x6c86e5;
+            g_rotation_pitch_real=(void*)0x65d5cc;
+            g_rotation_rotate_real=(void*)0x65d433;
+            g_rotation_entry_res=(void*)0x78bd72;
+            fly_shift=0x710c91;
+            fly_wait=0x710d38;
+        }
         if (g_ru107) {
             /* Assembly tail calls and continuations must be ready before
                the worker or the first Direct3DCreate8 can install a jump. */

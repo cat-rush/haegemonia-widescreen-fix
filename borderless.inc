@@ -236,8 +236,8 @@ static LONG WINAPI border_style(HWND hwnd,int index,LONG value) {
 static int WINAPI border_metrics(int index) {
     DWORD ret=(DWORD)__builtin_return_address(0);
     if (border_window) {
-        if (index==SM_CXSCREEN && (ret==HG(0x447a1a,0x447db4) || ret==HG(0x447a55,0x447def))) return border_width;
-        if (index==SM_CYSCREEN && (ret==HG(0x447a25,0x447dbf) || ret==HG(0x447a60,0x447dfa))) return border_height;
+    if (index==SM_CXSCREEN && (ret==HGA(0x447a1a,0x447db4,0x447bbf) || ret==HGA(0x447a55,0x447def,0x447bfa))) return border_width;
+    if (index==SM_CYSCREEN && (ret==HGA(0x447a25,0x447dbf,0x447bca) || ret==HGA(0x447a60,0x447dfa,0x447c05))) return border_height;
     }
     return GetSystemMetrics(index);
 }
@@ -246,11 +246,11 @@ static int border_install(BYTE *exe) {
     /* All slots are on one page of the selected import table.
        Check the loader's pointers before replacing any of them. */
     const struct { DWORD va; const char *name; FARPROC fn; } hooks[]={
-        {HG(0xb2e270,0xb19260),"SetWindowLongA",(FARPROC)border_style},
-        {HG(0xb2e2a0,0xb19234),"GetCursorPos",(FARPROC)border_get_cursor},
-        {HG(0xb2e2a8,0xb19228),"GetSystemMetrics",(FARPROC)border_metrics},
-        {HG(0xb2e2c8,0xb192a8),"PostMessageA",(FARPROC)border_post},
-        {HG(0xb2e2d0,0xb192a4),"ShowWindow",(FARPROC)border_show}
+        {HGA(0xb2e270,0xb19260,0xb28260),"SetWindowLongA",(FARPROC)border_style},
+        {HGA(0xb2e2a0,0xb19234,0xb28234),"GetCursorPos",(FARPROC)border_get_cursor},
+        {HGA(0xb2e2a8,0xb19228,0xb28228),"GetSystemMetrics",(FARPROC)border_metrics},
+        {HGA(0xb2e2c8,0xb192a8,0xb282a8),"PostMessageA",(FARPROC)border_post},
+        {HGA(0xb2e2d0,0xb192a4,0xb282a4),"ShowWindow",(FARPROC)border_show}
     };
     HMODULE user=GetModuleHandleA("user32.dll");
     if (!user || (DWORD)exe!=0x400000) return 0;

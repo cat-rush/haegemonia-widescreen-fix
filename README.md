@@ -27,13 +27,13 @@ Widescreen support for **Haegemonia: Legions of Iron** on Windows (Steam, GOG an
 | GOG | `Hgm.exe` | Windows-1252, 116 restored campaign names |
 | Russian 1.07 | `Hgm.exe` | Windows-1251 |
 
-The Steam and GOG versions share a single `MISSING.txt` table for campaign names. Setup adds a reference to this table to all nine language lists in the installed `gametexts.inf`. The language-specific text files remain intact.
+On Steam and GOG, setup backs up the installed `GAMETEXT_PATCH_*.txt` files and appends the campaign names from `MISSING.txt`. It skips tables that already contain those names and leaves `gametexts.inf` unchanged.
 
 The base Fix retains the original gameplay rules and skirmish limits. The additional AI slots from 1.1 are no longer included.
 
 ## Installation
 
-[release-1.2.zip](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/download/v1.2/release-1.2.zip) includes `Install.bat` and `Restore.bat`. The installer identifies the edition by the executable’s SHA-256 checksum. The main menu separates the game version from the mod credit: `Version v1.09 | widescreen-fix v1.2 by .Nx` (Steam and GOG). `proj_log.txt` records the exact build ID.
+Extract [release-1.2.zip](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/download/v1.2/release-1.2.zip) outside the game folder and run `Install.bat`. You can delete the extracted package after installation. Keep `FixBackup` and `FixUninstall.bat` in the game folder. To uninstall, close the game and run `FixUninstall.bat` there. The installer identifies the edition by the executable’s SHA-256 checksum. The main menu separates the game version from the mod credit: `Version v1.09 | widescreen-fix v1.2 by .Nx` (Steam and GOG). `proj_log.txt` records the exact build ID.
 
 [Installation and upgrade instructions](https://github.com/cat-rush/haegemonia-widescreen-fix/releases/tag/v1.2) · [Manual installation and removal](MANUAL.txt)
 

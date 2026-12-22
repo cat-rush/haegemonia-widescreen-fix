@@ -9,6 +9,7 @@ assets/release-1.2/Fonts/** binary
 assets/release-1.2/Payload/** binary
 assets/release-1.2/Payload/Game_Inf/GameText/MISSING.txt -text diff
 assets/release-1.2/Payload/hghook.ini -text diff
+assets/release-1.2/Payload/FixUninstall.bat -text diff
 MANUAL.txt -text
 LICENSE.txt -text
 hghook.ini -text

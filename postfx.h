@@ -15,7 +15,13 @@ typedef struct {
     DWORD mask;
     struct { DWORD min_filter, mag_filter, mip_filter, maximum; } stage[4];
 } FilterState;
-unsigned fx9_filter_level(IUnknown *wrapper,unsigned requested,void (*log)(const char *));
+typedef struct { DWORD flags, maximum; } FilterCaps;
+/* MAXANISOTROPY is an integer. LOI initializes it with the bits of 1.0f. */
+static inline DWORD filter_maximum(DWORD value,DWORD limit) {
+    if (!value || value==0x3f800000 || limit<2) return 1;
+    return value>limit ? limit : value;
+}
+FilterCaps fx9_filter_caps(IUnknown *wrapper);
 unsigned fx9_filter_begin(IUnknown *wrapper,unsigned level,FilterState *state,void (*log)(const char *));
 int fx9_filter_end(FilterState *state);
 

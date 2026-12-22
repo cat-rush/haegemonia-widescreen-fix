@@ -374,7 +374,7 @@ static HRESULT reflection_begin(IUnknown *wrapper, const ReflectionSettings *s, 
         if (filtered) SAMPLE(MAXANISOTROPY,s->paint_af);
         SAMPLE(MAGFILTER,linear ? D3DTEXF_LINEAR : D3DTEXF_POINT);
         SAMPLE(MINFILTER,filtered ? D3DTEXF_ANISOTROPIC : linear ? D3DTEXF_LINEAR : D3DTEXF_POINT);
-        SAMPLE(MIPFILTER,linear ? D3DTEXF_LINEAR : D3DTEXF_NONE);
+        SAMPLE(MIPFILTER,linear ? af_mip : D3DTEXF_NONE);
         if (i<5) SAMPLE(MAXMIPLEVEL,0);
         SAMPLE(SRGBTEXTURE,FALSE);
     }

@@ -32,6 +32,7 @@ static unsigned lighting_mode;
 static unsigned lighting_effects=LIGHT_BOTH;
 static int aa_samples;
 static unsigned af_requested,af_level;
+static FilterCaps filter_caps;
 static int lighting_failed;
 static int fx_enabled, fx_available, fx_ready, fx_failed, fx_done;
 enum { AT_BASE=0, AT_MODERN=1 };
@@ -242,7 +243,7 @@ static void screenshot_done(HRESULT hr,const WCHAR *path) {
 /* Bound uncached texture reads per device reset. */
 static unsigned panel_attempts;
 static int fx_reload;
-static void fx_apply_menu(IDirect3DDevice8 *dev);
+static void fx_apply_menu(void);
 static HRESULT WINAPI fx_present(IDirect3DDevice8 *dev, const RECT *src, const RECT *dst,
                                   HWND win, const RGNDATA *dirty) {
     if (dev==g_d3d8dev) fx_end_world();
@@ -267,7 +268,7 @@ static HRESULT WINAPI fx_present(IDirect3DDevice8 *dev, const RECT *src, const R
     }
     if (dev==g_d3d8dev) {
         if (fx_ready) fx_next_frame();
-        if (fx_reload) fx_apply_menu(dev);
+        if (fx_reload) fx_apply_menu();
         pace_present(dev);
     }
     HRESULT hr=fx_real_present(dev,src,dst,win,dirty);
@@ -278,6 +279,23 @@ static HRESULT WINAPI fx_present(IDirect3DDevice8 *dev, const RECT *src, const R
         else memset(&fps,0,sizeof(fps));
     }
     return hr;
+}
+
+/* The game also sets filters with enhancements off. Keep the device limits
+   separate from the player's preferred level for enhanced world draws. */
+static unsigned filter_level(FilterCaps caps,unsigned requested) {
+    if (!(caps.flags&D3DPTFILTERCAPS_MINFLINEAR) || !(caps.flags&D3DPTFILTERCAPS_MAGFLINEAR)) return 0;
+    if (requested<2 || !(caps.flags&D3DPTFILTERCAPS_MINFANISOTROPIC)) return 1;
+    return min(requested,caps.maximum);
+}
+
+static void apply_filter_level(void) {
+    af_level=fx_ready ? filter_level(filter_caps,af_requested) : 0;
+    char line[112];
+    snprintf(line,sizeof(line),"FX AF requested=%u deviceMax=%lu active=%u linearMips=%d\n",
+             af_requested,filter_caps.maximum,af_level,
+             (filter_caps.flags&D3DPTFILTERCAPS_MIPFLINEAR)!=0);
+    log_line(line);
 }
 
 static HRESULT WINAPI fx_reset(IDirect3DDevice8 *dev, D3DPRESENT_PARAMETERS *params) {
@@ -309,7 +327,8 @@ static HRESULT WINAPI fx_reset(IDirect3DDevice8 *dev, D3DPRESENT_PARAMETERS *par
     }
     if (dev==g_d3d8dev && SUCCEEDED(hr)) {
         pace_start(dev);
-        if (fx_ready) af_level=fx9_filter_level((IUnknown*)dev,af_requested,log_line);
+        filter_caps=fx9_filter_caps((IUnknown*)dev);
+        apply_filter_level();
         device_layout(params);
         if (border) border_mode(border_window,params);
     } else if (border) {
@@ -343,6 +362,8 @@ static void fx_install(IDirect3DDevice8 *dev) {
     fx9_reset();
     fx_next_frame();
     int bridge=GetModuleHandleA("d3d9.dll")!=NULL;
+    filter_caps=bridge ? fx9_filter_caps((IUnknown*)dev) : (FilterCaps){0,1};
+    af_level=0;
     if (!fx_real_present) {
         if (!VirtualProtect(vt, sizeof(*vt), PAGE_READWRITE, &old)) return;
         fx_real_present = vt->Present;
@@ -383,13 +404,13 @@ static void fx_install(IDirect3DDevice8 *dev) {
     fx_available = vt->Present == fx_present && vt->Reset == fx_reset && vt->Release == fx_release;
     if (!fx_enabled) return;
     fx_ready = fx_available;
-    if (fx_ready) af_level=fx9_filter_level((IUnknown*)dev,af_requested,log_line);
+    apply_filter_level();
     log_line(fx_ready ? "FX device hooks ready\n" : "FX skipped: different device table\n");
 }
 
 /* Only change the effect pipeline between frames. Presentation settings
    belong to device creation and must not be partially applied on focus reset. */
-static void fx_apply_menu(IDirect3DDevice8 *dev) {
+static void fx_apply_menu(void) {
     fx_reload=0;
     fx_effects_config(g_cfg_path);
     planet_mesh_reset();
@@ -398,7 +419,7 @@ static void fx_apply_menu(IDirect3DDevice8 *dev) {
     fx_failed=shell_disabled=cloud_disabled=water_disabled=sky_disabled=reflect_failed=0;
     lighting_failed=soft_failed=0;
     fx_ready=fx_enabled && fx_available && g_star_vs;
-    af_level=fx_ready ? fx9_filter_level((IUnknown*)dev,af_requested,log_line) : 0;
+    apply_filter_level();
 }
 
 __attribute__((used, noinline, force_align_arg_pointer)) static void fx_return(DWORD scene) {
@@ -436,9 +457,9 @@ __attribute__((naked)) static void fx_return_stub(void) {
 
 static void fx_patch_return(void *exe) {
     if (!hg_loi(exe)) return;
-    BYTE *p = (BYTE *)exe + HG(0x12f161,0x12c838);
+    BYTE *p = (BYTE *)exe + HGA(0x12f161,0x12c838,0x12dea1);
     DWORD old;
-    if (!calls_target(p-5,HG(0x47523a,0x475214)) || memcmp(p,"\x8b\x45\x9c\x8b\x48\x20",6)) {
+    if (!calls_target(p-5,HGA(0x47523a,0x475214,0x4755da)) || memcmp(p,"\x8b\x45\x9c\x8b\x48\x20",6)) {
         static int warned;
         if (!warned) log_line("FX scene return signature mismatch\n");
         warned = 1;

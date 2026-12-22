@@ -61,9 +61,8 @@
 /assets/release-1.2/**
 !/assets/release-1.2/**/
 !/assets/release-1.2/Files.sha256
-!/assets/release-1.2/Setup.ps1
 !/assets/release-1.2/Install.bat
-!/assets/release-1.2/Restore.bat
+!/assets/release-1.2/Payload/FixUninstall.bat
 !/assets/release-1.2/LICENSE.txt
 !/assets/release-1.2/MANUAL.txt
 !/assets/release-1.2/FONTS-OFL.txt

@@ -1,6 +1,6 @@
 /* Shared by the LOI base and optional gameplay DLL. Each module supplies
    log_line; neither imports patch or configuration functions from the other. */
-typedef enum { HG_UNKNOWN, HG_STEAM, HG_GOG, HG_RU107 } HgEdition;
+typedef enum { HG_UNKNOWN, HG_STEAM, HG_GOG, HG_RU107, HG_DISC } HgEdition;
 
 /* Steam and GOG have the same PE tuple. Check the flare tail, sound
    argument setup and loading-screen copy, all outside our writes. The
@@ -12,6 +12,14 @@ static HgEdition hg_loi_image(const BYTE *exe) {
     const IMAGE_NT_HEADERS *nt=(const IMAGE_NT_HEADERS*)(exe+dos->e_lfanew);
     if (nt->Signature!=IMAGE_NT_SIGNATURE || nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
         nt->OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR32_MAGIC || nt->OptionalHeader.ImageBase!=0x400000) return HG_UNKNOWN;
+    /* Russian 1C disc. Check the stack arguments and both device calls
+       beyond the six-byte prologues, and the untouched sound/F11 sites. */
+    if (nt->FileHeader.TimeDateStamp==0x3e350779 && nt->OptionalHeader.SizeOfImage==0x86d000 &&
+        nt->OptionalHeader.AddressOfEntryPoint==0x6bbbc6 &&
+        !memcmp(exe+0x473b4,"\x8b\x45\x08\x50\x8b\x0d\x8c\x26\xc5\x00",10) &&
+        !memcmp(exe+0x47460,"\x8b\x15\x8c\x26\xc5\x00\x8b\x02\x8b\x0d\x8c\x26\xc5\x00",14) &&
+        !memcmp(exe+0x180ee1,"\x8d\x95\x00\xfe\xff\xff\x52\x8b\x85\xfc\xfd\xff\xff\x50",14) &&
+        !memcmp(exe+0x395453,"\x88\x8a\x10\x01\x00\x00",6)) return HG_DISC;
     /* The 1.07 register spills, device load
        and sound arguments survive the entry jumps and runtime call patch. */
     if (nt->FileHeader.TimeDateStamp==0x504d6947 && nt->OptionalHeader.SizeOfImage==0x864000 &&
@@ -34,6 +42,11 @@ static HgEdition hg_loi_image(const BYTE *exe) {
 
 static HgEdition hg_loi(const BYTE *exe) {
     return (DWORD)exe==0x400000 ? hg_loi_image(exe) : HG_UNKNOWN;
+}
+
+/* Shared by the Fix before LoadLibrary and by the Remaster entry point. */
+static inline int nx_edition(HgEdition edition) {
+    return edition==HG_STEAM || edition==HG_GOG;
 }
 
 /* Resolve game files relative to the executable, never the working directory. */

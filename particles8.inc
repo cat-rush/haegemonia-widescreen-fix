@@ -12,7 +12,7 @@ static HRESULT (WINAPI *soft_real_plain)(IDirect3DDevice8*,D3DPRIMITIVETYPE,UINT
 static HRESULT (WINAPI *soft_real_up)(IDirect3DDevice8*,D3DPRIMITIVETYPE,UINT,UINT,UINT,const void*,D3DFORMAT,const void*,UINT);
 
 static void soft_tag(DWORD caller,DWORD vertices) {
-    soft_vertices=(caller==HG(0x4ebdbb,0x4eb036) || caller==HG(0x4e929f,0x4e85ab)) ? vertices : 0;
+    soft_vertices=(caller==HGA(0x4ebdbb,0x4eb036,0x4ebbbb) || caller==HGA(0x4e929f,0x4e85ab,0x4e909f)) ? vertices : 0;
 }
 static int soft_world(IDirect3DDevice8 *dev) {
     return soft_distance>0 && !soft_failed && dev==g_d3d8dev && fx_ready && !fx_done &&

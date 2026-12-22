@@ -50,7 +50,7 @@ static void graphics_russian(void) {
 
 static const char *graphics_string(int index,int choice) {
     const char *ru=graphics_ru[index][choice+1];
-    if (g_ru107 && *ru) return ru;
+    if ((g_ru107 || g_disc) && *ru) return ru;
     if (index==GM_RESTART) return "Restart required";
     if (index==GM_ERROR) return "INI save failed";
     return choice<0 ? graphics_fields[index].caption : graphics_fields[index].choices[choice];
@@ -65,7 +65,7 @@ static int graphics_window(void) { return borderless_enabled ? 1+border_native :
 
 static void graphics_init(void) {
     if (graphics_initialized) return;
-    if (g_ru107) graphics_russian();
+    if (g_ru107 || g_disc) graphics_russian();
     graphics_initialized=1;
     for (int i=0;i<GM_COUNT;i++) {
         const GraphicsField *f=&graphics_fields[i];
@@ -113,7 +113,7 @@ static int graphics_save(int index,int choice) {
 }
 
 static void __thiscall graphics_defaults(void *config) {
-    void (__thiscall *reset)(void*)=(void*)HG(0x733cf7,0x7287f3);
+    void (__thiscall *reset)(void*)=(void*)HGA(0x733cf7,0x7287f3,0x72fbf7);
     reset(config);
     if (!graphics_initialized) return;
     graphics_error=0;
@@ -166,13 +166,13 @@ static void graphics_draw(void) {
 
 /* 536A0F passes the live Text widget to the common draw setup. */
 static void __thiscall graphics_text_begin(BYTE *widget) {
-    void (__thiscall *begin)(BYTE*)=(void*)HG(0x504948,0x502c96);
+    void (__thiscall *begin)(BYTE*)=(void*)HGA(0x504948,0x502c96,0x5041f8);
     begin(widget);
     if (widget==graphics_anchor && graphics_layout && *(DWORD*)(widget+0x14)==graphics_parent) graphics_draw();
 }
 
 static void __thiscall graphics_click(BYTE *screen,int field) {
-    void (__thiscall *open)(BYTE*,int)=(void*)HG(0x73cf14,0x73199f);
+    void (__thiscall *open)(BYTE*,int)=(void*)HGA(0x73cf14,0x73199f,0x738e14);
     if (field==2 && graphics_layout) {
         int index=graphics_hover();
         if (!graphics_anchor || index<0 || graphics_locked(index) || *(BYTE**)(screen+0x1b4)!=settings_popup) return;
@@ -186,13 +186,13 @@ static void __thiscall graphics_click(BYTE *screen,int field) {
    73D2C3..73D3DA. The next native clear owns these strings and items. */
 __attribute__((used,noinline,force_align_arg_pointer))
 static void __thiscall settings_show(BYTE *popup,float x,float y) {
-    void (__thiscall *open)(BYTE*,float,float)=(void*)HG(0x526ce8,0x5244ae);
+    void (__thiscall *open)(BYTE*,float,float)=(void*)HGA(0x526ce8,0x5244ae,0x525478);
     int index=graphics_index(settings_row);
     if (index>=0 && settings_owner(popup)) {
-        SettingsItem *(__cdecl *allocate)(size_t)=(void*)HG(0xabdc5e,0xaaa52e);
-        void (__thiscall *construct)(SettingsItem*,const char*,BYTE*,DWORD)=(void*)HG(0x529c29,0x5273bc);
-        void (__thiscall *append)(BYTE*,SettingsItem**,SettingsItem**)=(void*)HG(0x501f40,0x6d97a0);
-        void (__thiscall *flags)(BYTE*,BYTE*,int,BYTE*)=(void*)HG(0x52a760,0x527ee0);
+        SettingsItem *(__cdecl *allocate)(size_t)=(void*)HGA(0xabdc5e,0xaaa52e,0xab8f8e);
+        void (__thiscall *construct)(SettingsItem*,const char*,BYTE*,DWORD)=(void*)HGA(0x529c29,0x5273bc,0x5283b9);
+        void (__thiscall *append)(BYTE*,SettingsItem**,SettingsItem**)=(void*)HGA(0x501f40,0x6d97a0,0x6e09e0);
+        void (__thiscall *flags)(BYTE*,BYTE*,int,BYTE*)=(void*)HGA(0x52a760,0x527ee0,0x5294a0);
         const GraphicsField *f=&graphics_fields[index];
         for (int i=0;i<f->count;i++) {
             SettingsItem *item=allocate(sizeof(*item));
@@ -209,7 +209,7 @@ static void __thiscall settings_show(BYTE *popup,float x,float y) {
 }
 
 static void __thiscall graphics_select(BYTE *screen,int page,int field,int choice,int apply) {
-    void (__thiscall *select)(BYTE*,int,int,int,int)=(void*)HG(0x73b65d,0x730118);
+    void (__thiscall *select)(BYTE*,int,int,int,int)=(void*)HGA(0x73b65d,0x730118,0x73755d);
     int index=graphics_index(field);
     if (index<0) { select(screen,page,field,choice,apply); return; }
     if (page!=1 || field!=settings_row || *(BYTE**)(screen+0x1b4)!=settings_popup ||
@@ -219,9 +219,9 @@ static void __thiscall graphics_select(BYTE *screen,int page,int field,int choic
 }
 
 static void graphics_bind(void) {
-    BYTE *method=(BYTE*)HG(0x73a8e5,0x72f3b2);
+    BYTE *method=(BYTE*)HGA(0x73a8e5,0x72f3b2,0x7367e5);
     DWORD old,tmp;
-    if (memcmp(method-3,HG("\xc7\x42\x24\x14\xcf\x73\x00","\xc7\x41\x24\x9f\x19\x73\x00"),7) ||
+    if (memcmp(method-3,HGA("\xc7\x42\x24\x14\xcf\x73\x00","\xc7\x41\x24\x9f\x19\x73\x00","\xc7\x42\x24\x14\x8e\x73\x00"),7) ||
         !VirtualProtect(method,4,PAGE_EXECUTE_READWRITE,&old)) return;
     *(DWORD*)method=(DWORD)graphics_click;
     FlushInstructionCache(GetCurrentProcess(),method,4);

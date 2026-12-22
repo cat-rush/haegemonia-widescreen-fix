@@ -8,9 +8,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = 'release-1.2'
 SOURCE = ROOT / 'assets' / RELEASE
-MANIFEST_SHA = '6b140c33256c706e88d07b7b2ab69687c61e0b2c996ef3cccd9696fce5a4a68e'
-EXTRAS = ('LICENSE.txt', 'MANUAL.txt', 'FONTS-OFL.txt', 'Install.bat',
-          'Restore.bat', 'D3D8TO9-LICENSE.txt')
+MANIFEST_SHA = '1fd2a5ffdccbcd1e29e34d5fd50f4df50d3d0e12d0b21b119971d1c8403887db'
+EXTRAS = ('LICENSE.txt', 'MANUAL.txt', 'FONTS-OFL.txt', 'Install.bat', 'D3D8TO9-LICENSE.txt')
 
 
 def read(root, name):
@@ -21,8 +20,7 @@ def read(root, name):
 
 
 def members(repack):
-    # Only shipped files belong in the manifest. Setup generates the local
-    # language list after MISSING.txt and restores them in reverse order.
+    # Only shipped files belong in the manifest. Language tables stay local.
     manifest = read(SOURCE, 'Files.sha256')
     if sha256(manifest).hexdigest() != MANIFEST_SHA:
         raise ValueError('Unexpected release-1.2 manifest')
@@ -39,19 +37,20 @@ def members(repack):
             files['Payload/' + name] = read(ROOT, name)
         if b'hook DLL loaded (1.2-v' not in files['Payload/d3d8.dll']:
             raise ValueError('Expected a Fix 1.2 build from build.bat')
+        if b'LOI: Russian 1C disc Hgm.exe' not in files['Payload/d3d8.dll']:
+            raise ValueError('Expected a Fix build with 1C disc support')
         if files['Payload/d3d8to9.dll'] != read(ROOT, 'vendor/d3d8to9/d3d8to9.dll'):
             raise ValueError('Renderer differs from vendor/d3d8to9')
 
     new_manifest = ''.join(f'{sha256(data).hexdigest()}  {name}\n'
                            for name, data in files.items()).encode('ascii')
-    setup = read(SOURCE, 'Setup.ps1')
-    pin = MANIFEST_SHA.encode('ascii')
-    if setup.count(pin) != 1:
-        raise ValueError('Setup.ps1 does not reference the expected manifest')
     files['Files.sha256'] = new_manifest
-    files['Setup.ps1'] = setup.replace(pin, sha256(new_manifest).hexdigest().encode('ascii'))
     for name in EXTRAS:
         files[name] = read(SOURCE, name)
+    pin = MANIFEST_SHA.encode('ascii')
+    if files['Install.bat'].count(pin) != 1:
+        raise ValueError('Install.bat does not reference the expected manifest')
+    files['Install.bat'] = files['Install.bat'].replace(pin, sha256(new_manifest).hexdigest().encode('ascii'))
     if not repack:
         for name in ('LICENSE.txt', 'MANUAL.txt'):
             files[name] = read(ROOT, name)

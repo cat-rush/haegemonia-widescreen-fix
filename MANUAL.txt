@@ -1,112 +1,49 @@
-Haegemonia: Legions of Iron | Fix 1.2 | Windows Steam, GOG and Russian 1.07
-Installation for the Direct3D build
-
-> The text in this README was written by AI.
-
-Close the game and launcher before changing files. In Steam choose Manage >
-Browse local files. For GOG or Russian 1.07 open the game installation folder.
-Keep backups outside that folder, including your saves and INI files.
-
-Tested executables (SHA-256)
----------------------------
-Steam Game.exe: 54e0f8f7571e04e4793a4496e437c1d1e51066d98b0366ebda384c695843cd52
-GOG Hgm.exe:    4f23e6f6c12e3b397ffa57c8040b3786b27b22dc356f3d1c9aa7fce56698dda3
-RU 1.07 Hgm.exe: 2ab393a126a23bb69176fa4820e8a8164db59c70d93476c4a8ef156e58f31365
-
-Steam and GOG can both show v1.09. Steam also has an Hgm.exe launcher.
-Use the same DLL pair in each installation and launch normally. Keep each
-edition's executable and language files. The Solon Heritage is unsupported.
-
-Upgrading on Steam
-------------------
-Back up your saves and any custom changes outside the game folder.
-In your Steam Library, right-click Haegemonia and select Properties >
-Installed Files > Verify integrity of game files. Wait for Steam to finish
-before installing 1.2.
-
-Default package
----------------
-Extract release-1.2.zip outside the game. Run Install.bat and enter
-the game folder. Setup selects Fonts\1252 for Steam and GOG (English and Western
-European accents) or Fonts\1251 for Russian 1.07 (English and Cyrillic).
-Both variants go in GFX\Font. It installs the two DLLs, a 1024x1024
-GFX\Textures\Star-Loop.dds and, if missing, hghook.ini.
-
-On Steam and GOG, setup restores 116 campaign names by installing MISSING.txt
-and adding its reference to the nine language lists in the game's own
-Game_Inf\GameText\gametexts.inf. Russian 1.07 keeps its original text list.
-
-Setup checks the executable, stock Bink library and original Start.inf.
-It backs up recognized dgVoodoo D3D8/D3D9 wrappers. If it reports an unknown
-wrapper, move that file to your own backup before trying again. If Windows
-blocks the setup script, follow the manual steps below.
-
-Keep Nx-Fix-1.2-Backup in the game folder. Close the game and run the
-matching Restore.bat before upgrading or changing languages. Restoration
-checks installed files, restores previous files and leaves your INI in place.
+Haegemonia: Legions of Iron | Widescreen Fix 1.2
 
 Manual installation
----------------
-1. Move any existing D3D8.dll and D3D9.dll wrappers from the game folder
-   to your backup. A local D3D9.dll can keep dgVoodoo active. Do not touch
-   Windows system files.
-2. Copy these files from Payload beside Steam Game.exe or GOG/Russian Hgm.exe:
-     d3d8.dll        Fix core
-     d3d8to9.dll     Direct3D renderer
-   Leave the game's binkw32.dll alone. No bink_orig.dll is required.
-   For the package visuals, back up GFX\Font and GFX\Textures\Star-Loop.dds.
-   Copy the contents of ONE Fonts subfolder (see above) to GFX\Font, then
-   copy Payload\GFX\Textures\Star-Loop.dds into GFX\Textures.
-   The Steam and GOG name fix requires Install.bat. Copying MISSING.txt alone
-   does not update the game's text list.
-3. Keep your existing hghook.ini. If absent, the Fix creates it at startup
-   when the folder is writable. Edit it with the game closed. Each folder
-   has its own INI. The game may share registry settings such as resolution.
-4. The main menu shows the game version followed by the mod credit:
-   Version v1.09 | widescreen-fix v1.2 by .Nx  (Steam and GOG)
-   Version v1.07 | widescreen-fix v1.2 by .Nx  (Russian 1.07)
-   Choose your resolution in Options > Graphics.
+1. Close the game. Extract release-1.2.zip outside the game folder.
+   Open the folder containing Game.exe (Steam) or Hgm.exe (GOG or Russian 1.07).
+2. Back up GFX\Font and GFX\Textures\Star-Loop.dds outside the game folder.
+   Move any d3d8.dll, d3d8to9.dll and d3d9.dll from the game folder to your backup.
+3. Copy d3d8.dll and d3d8to9.dll from Payload beside the game EXE.
+4. Start the game. Check for “widescreen-fix v1.2” on the main menu and select
+   a resolution in Options → Graphics. Close the game. If the label is missing
+   or you don't see three columns of resolutions, stop before replacing fonts.
+5. Copy the contents of ONE folder directly into GFX\Font:
+   Steam or GOG: Fonts\1252
+   Russian 1.07: Fonts\1251
+   Copy Payload\GFX\Textures\Star-Loop.dds into GFX\Textures.
+6. Missing campaign names (Steam and GOG only):
+   Back up Game_Inf\GameText\English\GAMETEXT_PATCH_E.txt (or your language's
+   GAMETEXT_PATCH_*.txt). Append the contents of Payload\Game_Inf\GameText\MISSING.txt
+   on a new line at the end. Keep the original encoding. Skip if already patched.
 
-Graphics controls
------------------
-Window and Frame sync take effect after restarting the game. Frame sync
-offers Off, VSync and VRR support. Enable variable refresh in the driver
-for VRR. Set FPSCap only in hghook.ini (default 300, 0 for no manual cap).
-Frame sync and Reset to defaults both preserve this value.
+Removal: Close the game. Delete the two DLLs you copied and restore the files
+and font folder from your backup. Remove hghook.ini, proj_log.txt and
+hghook-crash.log.
+If you followed step 6, restore the original GAMETEXT_PATCH_*.txt.
 
-Advanced rendering and its eight effects update during play. Switching it
-off greys out those controls and keeps their selections. Reflections uses
-ReflectionsEnabled to switch between zero and your saved ReflectionIntensity.
-The Fix saves choices under [Graphics] in hghook.ini.
 
-F11 toggles cinematic mode. While following a unit, F11 hides the status
-line and keeps the camera on the same unit. Press F11 again to restore it.
+Установка вручную
+1. Закройте игру. Распакуйте release-1.2.zip вне папки игры.
+   Откройте папку с Game.exe (Steam) или Hgm.exe (GOG или русская версия 1.07).
+2. Скопируйте папку GFX\Font и файл GFX\Textures\Star-Loop.dds в резервную
+   папку вне папки игры. Если в папке игры есть d3d8.dll, d3d8to9.dll или
+   d3d9.dll, перенесите их туда же.
+3. Скопируйте d3d8.dll и d3d8to9.dll из Payload в папку с EXE игры.
+4. Запустите игру. Проверьте, есть ли в главном меню надпись «widescreen-fix v1.2»,
+   и выберите разрешение в настройках графики. Закройте игру. Если надписи
+   или трёх столбцов разрешений нет, не заменяйте шрифты.
+5. Скопируйте содержимое ОДНОЙ папки прямо в GFX\Font:
+   Steam или GOG: Fonts\1252
+   Русская версия 1.07: Fonts\1251
+   Скопируйте Payload\GFX\Textures\Star-Loop.dds в GFX\Textures.
+6. Пропущенные названия в кампании (только Steam и GOG):
+   В Game_Inf\GameText откройте папку нужного языка. Сделайте копию GAMETEXT_PATCH_*.txt.
+   В конец исходного файла с новой строки вставьте содержимое Payload\Game_Inf\GameText\MISSING.txt.
+   Сохраните исходную кодировку. Если названия уже добавлены, пропустите этот шаг.
 
-F10 saves a JPEG in Screenshots. Change ScreenshotKey under [QoL] to use
-another function key or set it to 0 to disable screenshots.
-
-Base game rules
----------------
-This package does not install the 1.1 skirmish extension or Nx Remaster.
-If the menu shows +R, move the separate nxremaster.dll
-out of the game folder and restart to play with the original rules.
-
-Logs
-----
-Logs are saved beside Game.exe or Hgm.exe when the folder is writable.
-proj_log.txt starts fresh at launch. hghook-crash.log keeps crash reports
-across launches and can be empty after normal play.
-
-Look for 1.2-v336-stable in proj_log.txt to check the exact build.
-
-Remove a manual installation
-----------------------------
-Close the game. Remove the Fix's d3d8.dll and d3d8to9.dll.
-Restore your backed-up graphics wrappers under their original
-names. Keep your saves and personal settings. The original binkw32.dll stays
-in the game directory. Restore the previous fonts and Star-Loop.dds if replaced.
-If an earlier manual installation included the name fix, restore the original
-gametexts.inf BEFORE removing MISSING.txt.
-
-Campaign names: FraktalTMG (115 names), plus the JAPAN_1056 fallback.
-https://github.com/FraktalTMG/haegemonia-string-table-fixes
+Удаление: Закройте игру. Удалите две скопированные DLL и восстановите файлы
+и папку шрифтов из резервной копии. Удалите hghook.ini, proj_log.txt и
+hghook-crash.log.
+Если вы выполнили шаг 6, восстановите GAMETEXT_PATCH_*.txt из резервной копии.

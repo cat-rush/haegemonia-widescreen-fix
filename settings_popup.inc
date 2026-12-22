@@ -55,7 +55,7 @@ static void settings_align_options(char *data,DWORD size) {
             char *out=data+(p-copy);
             /* The translated caption is longer than #iDEFAULTS#. Borrow
                leading whitespace on this line without changing file size. */
-            if (reset && g_ru107 && !strcmp(p,"Text=\"#iDEFAULTS#\"")) {
+        if (reset && (g_ru107 || g_disc) && !strcmp(p,"Text=\"#iDEFAULTS#\"")) {
                 char caption[48];
                 int n=WideCharToMultiByte(1251,0,L"Text=\"Настройки по умолчанию\"",-1,caption,sizeof(caption),NULL,NULL)-1;
                 size_t len=strlen(p);
@@ -74,7 +74,7 @@ static void settings_align_options(char *data,DWORD size) {
                 strspn(p+pos+4,"0123456789")!=3 || sscanf(p+pos,"%d,%d",&x,&y)!=2) continue;
             if (reset && x==482 && y==477) {
                 settings_position(out+pos,OPTIONS_LEFT,y);
-                if (g_ru107 && !strncmp(p+pos+7,",197,29",7)) memcpy(out+pos+8,"352",3);
+            if ((g_ru107 || g_disc) && !strncmp(p+pos+7,",197,29",7)) memcpy(out+pos+8,"352",3);
             }
             if (slider && (x==542 || x==579 || x==711) && (y==263 || y==303 || y==343)) {
                 /* Center the 18-unit track on the text ink, seven units below the origin. */
@@ -119,7 +119,7 @@ static int settings_columns(void) {
 /* 73ACE4 is the unique lookup of ThePopUp (stored at options+1B4h).
    Only compare the saved identity against an incoming live widget. */
 static BYTE *__thiscall settings_lookup(void *config,DWORD name) {
-    BYTE *(__thiscall *lookup)(void*,DWORD)=(void*)HG(0x54f4ee,0x54bd93);
+    BYTE *(__thiscall *lookup)(void*,DWORD)=(void*)HGA(0x54f4ee,0x54bd93,0x54d87e);
     BYTE *popup=lookup(config,name);
     settings_popup=popup;
     settings_row=0;
@@ -136,7 +136,7 @@ static BYTE *__thiscall settings_lookup(void *config,DWORD name) {
 }
 
 static int settings_owner(BYTE *popup) {
-    return popup && popup==settings_popup && *(DWORD*)popup==HG(0xb31a14,0xb1c9f4) &&
+    return popup && popup==settings_popup && *(DWORD*)popup==HGA(0xb31a14,0xb1c9f4,0xb2b9f4) &&
            *(DWORD*)(popup+0x14)==settings_parent;
 }
 
@@ -175,7 +175,7 @@ static int settings_list_count(BYTE *popup) {
 static int settings_current(void) {
     if (graphics_index(settings_row)>=0) return graphics_current();
     static const BYTE general[]={0x14,0x18,0x1c,0x24,0x28};
-    BYTE *cfg=*(BYTE**)(g_exe+HG(0x8681f0,0x8518dc));
+    BYTE *cfg=*(BYTE**)(g_exe+HGA(0x8681f0,0x8518dc,0x860c1c));
     if (!cfg) return -1;
     int offset=settings_row<0 ? general[-settings_row-1] : 0x34+4*(settings_row-2);
     return *(int*)(cfg+offset);
@@ -200,12 +200,12 @@ static int settings_place(BYTE *popup) {
 }
 
 static int __thiscall settings_height(BYTE *popup) {
-    int (__thiscall *height)(BYTE*)=(void*)HG(0x525cd9,0x5234bb);
+    int (__thiscall *height)(BYTE*)=(void*)HGA(0x525cd9,0x5234bb,0x524469);
     return settings_table(popup) ? GRID_HEIGHT : height(popup);
 }
 
 static void __thiscall settings_width(BYTE *popup) {
-    void (__thiscall *width)(BYTE*)=(void*)HG(0x525bf5,0x5233db);
+    void (__thiscall *width)(BYTE*)=(void*)HGA(0x525bf5,0x5233db,0x524385);
     width(popup);
     if (popup[0x80]) settings_place(popup);
 }
@@ -243,7 +243,7 @@ __attribute__((naked)) static void settings_input(void) {
 }
 
 static void settings_rect(float x,float y,float w,float h,DWORD color) {
-    void (__cdecl *rect)(float*,float*,DWORD)=(void*)0x43ff26;
+    void (__cdecl *rect)(float*,float*,DWORD)=(void*)(g_disc?0x440106:0x43ff26);
     float origin[]={x,y},size[]={w,h};
     if (g_ru107) {
         void (__fastcall *rect107)(float*,float*,DWORD)=(void*)0x440228;
@@ -448,9 +448,32 @@ static void settings_install(BYTE *exe) {
         {0x73a936,0x7287f3,graphics_defaults},
         {0x72f7a3,0x54bd93,settings_lookup}
     };
-    const PopupCall *calls=HG(shared,russian);
+    static const PopupCall disc[]={
+        {0x5246db,0x524469,settings_height},
+        {0x528022,0x524385,settings_width},
+        {0x52807c,0x524469,settings_height},
+        {0x525074,0x528870,settings_draw},
+        {0x527d4a,0x524469,settings_input},
+        {0x5266fb,0x524469,settings_input},
+        {0x739c97,0x525478,settings_open},
+        {0x73a748,0x525478,settings_open},
+        {0x535779,0x5041f8,graphics_text_begin},
+        {0x7374f1,0x73755d,graphics_select},
+        {0x741f76,0x72fbf7,graphics_defaults},
+        {0x736be4,0x54d87e,settings_lookup}
+    };
+    const PopupCall *calls=HGA(shared,russian,disc);
     _Static_assert(ARRAYSIZE(shared)==ARRAYSIZE(russian),"popup binding count");
     if ((DWORD)exe!=0x400000 || !g_popcall_resume || !settings_columns()) return;
+    if (g_disc) {
+        settings_make=(void*)0x588bf6;
+        settings_drop=(void*)0x588b48;
+        settings_text=(void*)0x528870;
+        settings_general_ret=0x73a74d;
+        settings_click_ret=0x526700;
+        settings_hover_end=0x527ed0;
+        settings_ignore=0x527879;
+    }
     if (g_ru107) {
         settings_make=(void*)0x586cab;
         settings_drop=(void*)0x586bfd;

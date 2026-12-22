@@ -22,12 +22,14 @@ __attribute__((naked)) static void lobby_detach(void) {
 #ifndef HG_NPC_TEST
 static void patch_lobby_transfer(BYTE *exe) {
     if (!hg_loi(exe)) return;
-    if (g_ru107) {
-        if (memcmp(exe+0x3b0575,"\x0f\x84\x84\x01\0\0",6) ||
-            memcmp(exe+0x3b06fd,"\xeb\x4b\x8b\x8d\xd0\xfa\xff\xff",8) ||
-            memcmp(exe+0x3b0736,"\xff\x12\x89\x85\x58\xfa\xff\xff",8)) return;
-        lobby_resume=0x7b070b;
-        patch_mid(exe,0x7b0705,lobby_detach,lobby_load,sizeof(lobby_load),"lobby transfer cleanup");
+    if (g_ru107 || g_disc) {
+        DWORD va=g_disc?0x7b8f20:0x7b0705;
+        BYTE *p=exe+(va-0x400000);
+        if (memcmp(p-(g_disc?0x194:0x190),g_disc?"\x0f\x84\x88\x01\0\0":"\x0f\x84\x84\x01\0\0",6) ||
+            memcmp(p-8,"\xeb\x4b\x8b\x8d\xd0\xfa\xff\xff",8) ||
+            memcmp(p+0x31,"\xff\x12\x89\x85\x58\xfa\xff\xff",8)) return;
+        lobby_resume=va+6;
+        patch_mid(exe,va,lobby_detach,lobby_load,sizeof(lobby_load),"lobby transfer cleanup");
         return;
     }
     if (!lobby_transfer_site(exe)) {

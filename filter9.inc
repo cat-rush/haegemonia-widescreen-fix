@@ -1,29 +1,24 @@
 /* D3D8to9 translates texture-stage filtering to D3D9 sampler states.
    Operate on that device for just one world draw. Never change the game's
    own material cache or keep texture references across draws. */
-static int af_linear_mips;
+static DWORD af_mip;
+static DWORD af_max=1;
 
-unsigned fx9_filter_level(IUnknown *wrapper,unsigned requested,void (*log)(const char *)) {
+FilterCaps fx9_filter_caps(IUnknown *wrapper) {
     IDirect3DDevice9 *d=NULL;
     D3DCAPS9 caps={0};
-    unsigned level=0;
-    af_linear_mips=0;
+    FilterCaps result={0,1};
     if (SUCCEEDED(IUnknown_QueryInterface(wrapper,&IID_IDirect3DDevice9,(void**)&d)) &&
-        d && (IUnknown*)d!=wrapper && SUCCEEDED(IDirect3DDevice9_GetDeviceCaps(d,&caps)) &&
-        (caps.TextureFilterCaps&D3DPTFILTERCAPS_MINFLINEAR) && (caps.TextureFilterCaps&D3DPTFILTERCAPS_MAGFLINEAR)) {
-        /* 1 means force linear minification even if the game chose AF.
-           Zero is reserved for an unavailable override. */
-        level=1;
-        if (requested>=2 && (caps.TextureFilterCaps&D3DPTFILTERCAPS_MINFANISOTROPIC) && caps.MaxAnisotropy>=2)
-            level=min(requested,caps.MaxAnisotropy);
-        af_linear_mips=(caps.TextureFilterCaps&D3DPTFILTERCAPS_MIPFLINEAR)!=0;
+        d && (IUnknown*)d!=wrapper && SUCCEEDED(IDirect3DDevice9_GetDeviceCaps(d,&caps))) {
+        result.flags=caps.TextureFilterCaps;
+        if ((result.flags & (D3DPTFILTERCAPS_MINFANISOTROPIC|D3DPTFILTERCAPS_MAGFANISOTROPIC)) &&
+            caps.MaxAnisotropy>1) result.maximum=min(16,caps.MaxAnisotropy);
     }
     DROP(d);
-    char line[112];
-    snprintf(line,sizeof(line),"FX AF requested=%u deviceMax=%lu active=%u linearMips=%d\n",
-             requested,caps.MaxAnisotropy,level,af_linear_mips);
-    log(line);
-    return level;
+    af_max=result.maximum;
+    af_mip=(result.flags&D3DPTFILTERCAPS_MIPFLINEAR) ? D3DTEXF_LINEAR :
+           (result.flags&D3DPTFILTERCAPS_MIPFPOINT) ? D3DTEXF_POINT : D3DTEXF_NONE;
+    return result;
 }
 
 int fx9_filter_end(FilterState *state) {
@@ -33,7 +28,8 @@ int fx9_filter_end(FilterState *state) {
         if (FAILED(IDirect3DDevice9_SetSamplerState(d,i,D3DSAMP_MINFILTER,state->stage[i].min_filter))) ok=0;
         if (FAILED(IDirect3DDevice9_SetSamplerState(d,i,D3DSAMP_MAGFILTER,state->stage[i].mag_filter))) ok=0;
         if (FAILED(IDirect3DDevice9_SetSamplerState(d,i,D3DSAMP_MIPFILTER,state->stage[i].mip_filter))) ok=0;
-        if (FAILED(IDirect3DDevice9_SetSamplerState(d,i,D3DSAMP_MAXANISOTROPY,state->stage[i].maximum))) ok=0;
+        DWORD maximum=filter_maximum(state->stage[i].maximum,af_max);
+        if (FAILED(IDirect3DDevice9_SetSamplerState(d,i,D3DSAMP_MAXANISOTROPY,maximum))) ok=0;
     }
     DROP(state->device);
     return ok;
@@ -69,7 +65,7 @@ unsigned fx9_filter_begin(IUnknown *wrapper,unsigned level,FilterState *state,vo
             FAILED(IDirect3DDevice9_GetSamplerState(d,i,D3DSAMP_MIPFILTER,&state->stage[i].mip_filter)) ||
             FAILED(IDirect3DDevice9_GetSamplerState(d,i,D3DSAMP_MAXANISOTROPY,&state->stage[i].maximum))) continue;
         state->mask|=1u<<i;
-        DWORD mip=levels>1 ? (af_linear_mips ? D3DTEXF_LINEAR : D3DTEXF_POINT) : D3DTEXF_NONE;
+        DWORD mip=levels>1 ? af_mip : D3DTEXF_NONE;
         if (FAILED(IDirect3DDevice9_SetSamplerState(d,i,D3DSAMP_MAXANISOTROPY,level)) ||
             FAILED(IDirect3DDevice9_SetSamplerState(d,i,D3DSAMP_MINFILTER,level>1 ? D3DTEXF_ANISOTROPIC : D3DTEXF_LINEAR)) ||
             FAILED(IDirect3DDevice9_SetSamplerState(d,i,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR)) ||
