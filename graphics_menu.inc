@@ -23,7 +23,7 @@ static const GraphicsField graphics_fields[GM_COUNT]={
 };
 static int graphics_values[GM_COUNT],graphics_initialized,graphics_error;
 
-/* The 1.07 Prism text queue takes Windows-1251 bytes, independent of the
+/* The Russian Prism text queue takes Windows-1251 bytes, independent of the
    desktop locale. Convert once. Keep field IDs, INI keys and values shared. */
 enum { GM_RESTART=GM_COUNT, GM_ERROR };
 static char graphics_ru[GM_ERROR+1][6][64];
@@ -50,7 +50,7 @@ static void graphics_russian(void) {
 
 static const char *graphics_string(int index,int choice) {
     const char *ru=graphics_ru[index][choice+1];
-    if ((g_ru107 || g_disc) && *ru) return ru;
+    if (*ru) return ru;
     if (index==GM_RESTART) return "Restart required";
     if (index==GM_ERROR) return "INI save failed";
     return choice<0 ? graphics_fields[index].caption : graphics_fields[index].choices[choice];
@@ -65,7 +65,7 @@ static int graphics_window(void) { return borderless_enabled ? 1+border_native :
 
 static void graphics_init(void) {
     if (graphics_initialized) return;
-    if (g_ru107 || g_disc) graphics_russian();
+    if (g_russian_settings) graphics_russian();
     graphics_initialized=1;
     for (int i=0;i<GM_COUNT;i++) {
         const GraphicsField *f=&graphics_fields[i];

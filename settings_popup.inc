@@ -55,7 +55,7 @@ static void settings_align_options(char *data,DWORD size) {
             char *out=data+(p-copy);
             /* The translated caption is longer than #iDEFAULTS#. Borrow
                leading whitespace on this line without changing file size. */
-        if (reset && (g_ru107 || g_disc) && !strcmp(p,"Text=\"#iDEFAULTS#\"")) {
+            if (reset && g_russian_settings && !strcmp(p,"Text=\"#iDEFAULTS#\"")) {
                 char caption[48];
                 int n=WideCharToMultiByte(1251,0,L"Text=\"Настройки по умолчанию\"",-1,caption,sizeof(caption),NULL,NULL)-1;
                 size_t len=strlen(p);
@@ -74,7 +74,7 @@ static void settings_align_options(char *data,DWORD size) {
                 strspn(p+pos+4,"0123456789")!=3 || sscanf(p+pos,"%d,%d",&x,&y)!=2) continue;
             if (reset && x==482 && y==477) {
                 settings_position(out+pos,OPTIONS_LEFT,y);
-            if ((g_ru107 || g_disc) && !strncmp(p+pos+7,",197,29",7)) memcpy(out+pos+8,"352",3);
+                if (g_russian_settings && !strncmp(p+pos+7,",197,29",7)) memcpy(out+pos+8,"352",3);
             }
             if (slider && (x==542 || x==579 || x==711) && (y==263 || y==303 || y==343)) {
                 /* Center the 18-unit track on the text ink, seven units below the origin. */

@@ -76,7 +76,7 @@ float4 lightLocal(float2 uv:TEXCOORD0, float3 normal:TEXCOORD1, float3 eye:TEXCO
 #ifndef HG_SHADOW_ONLY
     float2 screen = .5+.5*d + float2(p.x,-p.y);
     float z = p.z+.5;
-    // Keep v136's relative AO reach at every shadow resolution.
+    // Use normalized offsets so the AO radius stays constant across shadow resolutions.
     float2 r = float2(5.0/256.0,0);
     occ = .25*(obscurance(screen,r,z,n)+obscurance(screen,-r,z,n)
                    + obscurance(screen,r.yx,z,n)+obscurance(screen,-r.yx,z,n));

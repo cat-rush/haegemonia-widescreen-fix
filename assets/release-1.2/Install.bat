@@ -14,7 +14,7 @@ rem CertUtil is used only to compare local SHA-256 checksums.
 pushd "%package%" || goto failed
 echo Checking package files...
 call :hash Files.sha256 || goto failed
-if /i not "%hash%"=="1fd2a5ffdccbcd1e29e34d5fd50f4df50d3d0e12d0b21b119971d1c8403887db" goto failed
+if /i not "%hash%"=="9e3c0950bb41a2329e56620b33ce8008421098ba338524ed4da9b23e828a3a80" goto failed
 for /f "tokens=1,2" %%H in (Files.sha256) do call :verify %%I %%H || goto failed
 pushd "%game%" || goto failed
 echo Game folder: "%CD%"

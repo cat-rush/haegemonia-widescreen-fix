@@ -82,8 +82,8 @@ static int corvette_draw(IDirect3DDevice8 *dev,UINT min,UINT vertices,UINT start
     int hull=ok && world && fvf==0x112 && lit && !alpha && write;
     int paired=hull && op[0]==D3DTOP_ADD && arg[0]==(D3DTA_TEXTURE|D3DTA_ALPHAREPLICATE) &&
                op[1]==D3DTOP_MODULATE && arg[1]==D3DTA_CURRENT && !uv[0] && !uv[1];
-    /* v110: the shaded H2 draw has blending AND depth writes enabled. Do
-       not extend this exception to transparent effects or other hulls. */
+    /* The shaded H2 hull enables both blending and depth writes. Keep
+       this exception narrow to exclude transparent effects and other hulls. */
     DWORD z=0,zfunc=0;
     int blended=blend && paired && tex[0] && tex[1] && tex[2] &&
         desc[0].Format==D3DFMT_DXT3 && desc[0].Width==512 && desc[0].Height==512 &&

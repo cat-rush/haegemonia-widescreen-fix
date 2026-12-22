@@ -1,5 +1,17 @@
-// Haegemonia Fix. The internal core build is for logs, not the menu.
-#define HG_BUILD_ID NX_FIX_VERSION "-v342-stable"
+/* Haegemonia Fix: 32-bit D3D8 proxy. Search by symbol to follow a hook:
+   - DllMain selects the executable layout (hook_common.inc). Unknown
+     images pass through my_Direct3DCreate8 to d3d8to9.
+   - The factory and worker share early_start. The worker loads the
+     optional module, waits for screen dimensions and installs UI hooks.
+   - my_CreateDevice installs device hooks. Follow device_layout for
+     resolution changes, scene_fix for cameras and my_SetTransform for HUD meshes.
+   - patch_quad_traces routes plain draws to qlog_quad and indexed draws
+     to qlog_text. Check pick_expand_a when moving an interactive element.
+
+   Addresses in comments are Steam VAs unless marked otherwise. HGA selects
+   Steam/GOG, Russian 1.07 or 1C disc values; it does no address conversion.
+   HG_BUILD_ID identifies logs. menu_label uses the public release string. */
+#define HG_BUILD_ID NX_FIX_VERSION "-v344-stable"
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600 /* InitOnceExecuteOnce */
 #endif
@@ -13,8 +25,7 @@
 #include "postfx.h"
 #include "nxremaster.h"
 
-/* v62: BR panel draw-time compensation, design units (see my_SetTransform).
-   Final user-verified value: 218.05 (the box-edge -> 16:9-edge move). */
+/* Bottom-right panel: WORLD X offset at 16:9, scaled by hud_extension. */
 #define BR_PANEL_SHIFT 218.05f
 /* Screens artwork inset at 1080p: right 26 wide / 14 at 4:3, bottom 23. Match the other
    corners' five design units, including the atlas's transparent padding. */
@@ -39,7 +50,7 @@ static CRITICAL_SECTION g_log_cs;
 static char g_log_path[MAX_PATH];
 static int g_log_ok = 0;
 
-/* ---- v60 ship-container fix: state ---- */
+/* Ship HUD: group models by position and track rotation within each slot. */
 typedef struct { DWORD k1, k2, k3; } shipkey_t;
 
 static DWORD* g_pScreenW = 0;
@@ -51,12 +62,9 @@ __attribute__((used)) static DWORD g_ship_scene = 0;
 static shipkey_t g_shipkeys[64];
 __attribute__((used)) static int g_shiprot[64];
 __attribute__((used)) static int g_shipseen[64];
-/* v92: moon-slot exclusion. The moon miniatures are static models that
-   get NEW bucket positions on every planet selection (during the hold) -
-   the static compensation then kicked in after 5 frames and shifted
-   them one step right. Buckets first seen while the planet row is up
-   are marked moon slots forever and never get the static comp. Newly
-   visible system backgrounds are handled separately by alap_row. */
+/* Moon miniatures are static but follow the ships. Mark slots on first
+   sight during a planet drag or its grace period, before they can qualify
+   for corner compensation. alap_row identifies system frames separately. */
 __attribute__((used)) static int g_shipmoon[64];
 __attribute__((used)) static DWORD g_shiplastm[64];
 __attribute__((used)) static int g_shipkeys_n = 0;
@@ -103,12 +111,8 @@ static int calls_target(const BYTE *p,DWORD target) {
     return *p==0xe8 && (DWORD)(p+5)+rel==target;
 }
 
-/* v85: band hold-state (kept from the diag line): g_band_hold +
-   g_row_ticks gate BOTH the pick mapping (pick_expand_a) and the
-   moon-slot marking in my_SetTransform. g_row_ticks = GetTickCount()
-   + 10000 on every transition - the 10s grace keeps the moon
-   miniatures classified correctly while the moon hover happens after
-   the button is UP. */
+/* band_hold_update samples input during picking. The deadline extends
+   moon detection in my_SetTransform through hover after button release. */
 __attribute__((used)) static int g_band_hold;
 __attribute__((used)) static DWORD g_row_ticks;
 static void band_hold_update(float rawx);
@@ -191,16 +195,9 @@ static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
         m2[12]=100000.f;
         return g_real_SetTransform(dev,type,m2);
     }
-    /* v60: ship-container fix (the verified scheme):
-       - the ship-panel SCENE's view shifts left (moves the rotating
-         ships + TL display + everything in the scene),
-       - STATIC models in the tight band (the v29-anchored corner
-         buttons) get the OPPOSITE compensation on a matrix COPY,
-       - rotating models (bucket change-count >= 3) are the ships:
-         never compensated, and their scene = g_ship_scene.
-       The game's matrix memory is never mutated (m2 copy only). */
-    /* Before v278, loading the 16:9 pivots could lose the panels before
-       SetTransform on a cold 4:3 mission. Back uses its own camera. */
+    /* scene_fix moves the ship camera; compensate fixed controls on a
+       WORLD copy. Moving the loaded pivots can cull panels before this
+       call on a cold 4:3 start. Back has a separate camera. */
     if (type==0x100 && m && fabsf(m[12]-BACK_PIVOT)<.01f && fabsf(m[13])<.01f &&
         fabsf(m[14]-BACK_Z)<.01f) {
         memcpy(m2,m,sizeof(m2));
@@ -267,18 +264,13 @@ static HRESULT WINAPI my_SetTransform(void* dev, int type, const float* m) {
             }
             if (g_shipseen[slot] < 200) g_shipseen[slot]++;
             if (g_shiprot[slot] >= 3) {
-                /* rotating model = a ship: the scene rendering them = the
-                   container. Sticky detection. */
+                /* The first rotating model identifies the ship scene. */
                 if (!g_ship_scene && g_last_scene) {
                     g_ship_scene = g_last_scene;
                 }
             }
             else if (g_shipseen[slot] >= 5 && !g_shipmoon[slot]) {
-                /* static model (corner buttons): compensate the scene
-                   view shift back - pass a shifted copy to the device.
-                   v92: moon slots (buckets born during the row phase)
-                   are excluded - they follow the shifted view like the
-                   ships. */
+                /* Count draw observations, not frames: a slot can recur. */
                 memcpy(m2, m, sizeof(m2));
                 m2[12] += corner_compensation(m[13]);
                 m = m2;
@@ -842,8 +834,8 @@ static int is_screenselect_path(LPCSTR p) {
     return (_stricmp(s, "screenselect.BMOD") == 0);
 }
 
-/* v66: back.bmod = the BR panel's back arrow mesh (same authored OBST
-   x float 186.3332 as the panel). Match the screenselect folder. */
+/* The Back arrow shares ScreenSelect's OBST X (186.3332). Qualify the
+   generic back.bmod filename by its folder. */
 static int is_screenselect_back_path(LPCSTR p) {
     if (!p) return 0;
     const char* s = p;
@@ -866,9 +858,8 @@ static float left_frame_shift(float wide) {
 }
 
 static float bl_z_delta(void) {
-    /* v29: vertical driver for the TL panel = pos z (position is applied
-       rotated: x->x, y->depth, z->vertical). y = 1.56 + 3.125*z (2.7->10,
-       13.9->45). Target 8px -> z = 2.06. */
+    /* Top-left panel: model Y is depth, Z is vertical. The measured
+       inset is 1.56 + 3.125 * deltaZ pixels; target 8 px at 1080p. */
     return 2.06f;
 }
 
@@ -1097,10 +1088,8 @@ static void patch_mode_caps(void* exe) {
     }
 }
 
-/* ---- SoundFix: DirectSound errors never kill the game ----
-   See the v69 header. Three patches, all verified against byte
-   signatures before writing, all idempotent (the re-patch loop
-   re-runs them harmlessly). ---- */
+/* DirectSound fallback. patch_sound_fix runs before sound initialization
+   and again on worker retries. Check each site against its edition. */
 
 static int g_cfg_soundfix = 1;   /* [SoundFix] SoundErrorFallbackEnabled */
 static int g_sfx_warned = 0;
@@ -1111,15 +1100,9 @@ __attribute__((used)) static void* g_sfx_orig_581d27 = 0;  /* vanilla DS error h
 __attribute__((used)) static void* g_sfx_nosound = 0;      /* &DAT_00c66fa0 */
 __attribute__((used)) static void* g_sfx_retry_cont = 0;   /* 0x58923E */
 
-/* runtime fatal fallback: log the game's own DirectSound message + the
-   raw HRESULT + the return address of FUN_00581d27's caller (the exact
-   failing call site), then set the sound-disabled flag; the game keeps
-   running silently.
-   EXCEPTION: the channel teardown/pause paths (FUN_0057da88's two call
-   sites + FUN_0057dbce's) - Stop/SetCurrentPosition on a buffer that
-   already died returns E_HANDLE on modern Windows. The channel is
-   being torn down anyway, so the error is harmless: it is logged
-   (rate-limited) and IGNORED - the sound is kept running. */
+/* Runtime failures normally disable sound. During teardown or pause,
+   Stop/SetCurrentPosition can hit an expired buffer (E_HANDLE). Match
+   these exceptions by return VA; the log reports the corresponding RVA. */
 static DWORD g_sfx_ignored[16];   /* ignored-site return addresses logged */
 static int g_sfx_ignored_n = 0;
 
@@ -1313,12 +1296,9 @@ static void patch_sound_fix(void* exe) {
     }
 }
 
-/* ---- EffectGuard: stale effect-event object skip (v71) ----
-   See the v71 header. The call site 0x5CACD8 (obj->vtbl+0xEC, the
-   protected effect-event pump) is re-targeted to a stub that skips
-   objects whose event array [obj+0x34] or entry count [obj+0x14]
-   look stale - the exact signature of the observed random AV. The
-   protected method itself cannot be patched. ---- */
+/* EffectGuard checks the event array (+0x34) and count (+0x14) for
+   signs of a stale object. Guard dispatch at 0x5CACD8; the method at
+   vtable byte offset +0xEC is protected. */
 
 static int g_guard_logged = 0;
 
@@ -1475,6 +1455,8 @@ static void validate_reg_resolution(void) {
 }
 
 /* ---- hghook.ini config (next to the game, re-read at each start) ---- */
+/* fontB has 24-25 px of ink in a 28 px span. Using the full span
+   overestimates map-label, planet and production container heights. */
 static float g_cfg_line_factor = 0.85f;
 static float g_cfg_letter_spacing = 1.0f;
 static float g_cfg_word_spacing = 6.0f;
@@ -1588,7 +1570,7 @@ static int load_config(void) {
     return created;
 }
 
-/* ================= v86 flare occlusion restore =================
+/* Steam flare occlusion
    The Steam exe's flare-occlusion compute FUN_00440226 is missing the
    start of the 32-bit-format compare block. GOG has it intact.
    This patch replaces the dead tail at 0x440525 ("MOV ECX,[EBP-0x10];
@@ -1750,7 +1732,7 @@ static void patch_text_spacing(BYTE *exe) {
     log_line("Text spacing: horizontal font overrides applied\n");
 }
 
-/* ---- global design-width override (v1 core fix) ---- */
+/* Design width and input scaling */
 static void patch_rdata_float(void* exe, DWORD rva, float val, const char* name) {
     float* p = (float*)((BYTE*)exe + rva);
     if (*p == val) return;
@@ -1766,11 +1748,14 @@ static void patch_rdata_float(void* exe, DWORD rva, float val, const char* name)
     log_line(buf);
 }
 
+/* Center an 800x600 layout by adding g_shift pixels to draws. Undo it
+   in design units with g_pick_shift at the picker. Right anchors use
+   twice the center shift; world strips scale across the full width. */
 static float g_shift = 0.0f;
 static float g_thresh = 1e9f;
-__attribute__((used)) static float g_pick_shift = 0.0f;   /* design units: (W/(2*scale))-400 = 133.33 @1080p */
+__attribute__((used)) static float g_pick_shift = 0.0f;   /* 133.33 at 16:9 */
 __attribute__((used)) static float g_world_scale = 1.0f; /* starmap world rows: 800/designW = 0.75 @16:9 */
-__attribute__((used)) static int g_slide_shift_int = 0;   /* = (int)g_pick_shift for the slider click zone */
+__attribute__((used)) static int g_slide_shift_int = 0;   /* rounded for integer slider input */
 __attribute__((used)) static float g_tech_mouse_shift = 0.0f; /* tech-tree hit-test mouse shift */
 static float g_rowh_factor;   /* defined at the rowh section; updated per scale */
 #ifndef ROW_FACTOR
@@ -1781,12 +1766,8 @@ static void design_width_override(void* exe) {
     DWORD* pW = (DWORD*)((BYTE*)exe + SCREEN_RVA);
     DWORD* pH = pW+1;
     if (*pW <= 0 || *pH <= 0) return;
-    /* v49: b31a54 (790) is LEFT AT ITS ORIGINAL VALUE. Patching it past
-       ~1000 (v43/v45/v46 tried 1056/1066) broke the general text layout
-       - some runtime code reads it that Ghidra's static xrefs don't
-       show. The popup horizontal clamp is now implemented in the
-       popup_clamp_shift helper with designW instead (popup object
-       centering stays perfect, see below). */
+    /* Leave the shared 790 limit at 0xB31A54 alone. Values above ~1000
+       break unrelated text layout. Use designW locally in popup_clamp_shift. */
     float newv = 800.0f;
     if ((double)*pW / (double)*pH > 1.34) {
         newv = 600.0f * (float)*pW / (float)*pH;
@@ -1798,18 +1779,13 @@ static void design_width_override(void* exe) {
         float scale = (float)*pH / 600.0f;
         if ((double)*pW / (double)*pH > 1.34) {
             g_shift = ((float)*pW - 800.0f * scale) * 0.5f;
-            /* proportional slack: the game's authored 800-design layouts
-               overshoot by up to ~3 design units; a fixed +5px margin was
-               enough at 1080p but at 4K (scale 3.6) the same overshoot
-               exceeds it -> some elements stopped shifting ("reverted to
-               left-aligned"). */
+            /* Allow for ~3 design units of overshoot on authored layouts.
+               A fixed five-pixel tolerance misses those batches at 4K. */
             g_thresh = 800.0f * scale * g_cfg_shift_factor + g_cfg_shift_slack;
             g_pick_shift = (float)*pW / (2.0f * scale) - 400.0f;
             g_slide_shift_int = (int)(g_pick_shift + 0.5f);
             g_tech_mouse_shift = g_pick_shift;
             g_world_scale = 800.0f / newv;
-            /* row pitch: keep the design result constant (= the 1080p
-               calibration ROW_FACTOR*cellH*1.8) */
         }
         else {
             g_shift = 0.0f;
@@ -1842,34 +1818,15 @@ static int device_layout(const D3DPRESENT_PARAMETERS *params) {
     return 1;
 }
 
-/* ================= draw tracers + text centering (queue path only) ================= */
+/* Draw entry stubs save the caller's frame before replaying the native
+   prologue. g_saved_ebp is for indexed draws, g_saved_ebp2 for plain. */
 DWORD g_471f6_resume = 0;
 DWORD g_4728e_resume = 0;
 DWORD g_saved_ebp = 0;
 __attribute__((used)) DWORD g_saved_ebp2 = 0;
 
-/* icon size scales: cursor stays origin-anchored (tip at the mouse) at
-   0.5; map icons + slider scale about their CENTER at 0.66 so they stay
-   centered in their bounds. */
-#define CURSOR_SCALE 0.5f
-#define ICON_SCALE_CENTER 0.66f
-/* line spacing factor: the original .chr v-rects carry ~15% vertical
-   padding (ink 24-25px in a 28px v-span at fontB) -> 0.85 converts the
-   v-span metric to the ink height the containers were sized around.
-   v24.81 value; do not remove (it broke map-label/planet/production
-   container heights when set to 1.0). */
-#define LINE_FACTOR 0.85f
-/* list row height factor: FUN_004f21c2 returns [font+0x30] = cellH*scaleY
-   (a PIXEL value the game uses as design units). Scaling the return by a
-   constant broke at 4K (the value doubles with the resolution). The
-   factor now cancels the scale: ROW_FACTOR*1.8/scaleY -> the design row
-   pitch stays ROW_FACTOR*cellH*1.8 (= the 1080p calibration) at every
-   resolution. */
-#ifndef ROW_FACTOR
-#define ROW_FACTOR 0.66f
-#endif
-
-/* owner = the frame ABOVE the text system (queue/layout/funnel).
+/* walk_owner_ret returns the first return VA outside the text system
+   (queue/layout/funnel), or zero if the frame walk fails.
    Starmap plates call 0x4EF060 directly from 0x780FA1. */
 static int text_internal(DWORD ret) {
     return (ret>=HGA(0x438670,0x4389fe,0x438880) && ret<=HGA(0x4398d0,0x439c50,0x439b20)) ||
@@ -1927,32 +1884,29 @@ static void walk_owner_chain(DWORD* out, int maxn) {
     while (n < maxn) out[n++] = 0;
 }
 
-/* ---- v46: popup OBJECT-level centering ----
-   FUN_00525e9e (the popup renderer) calls FUN_00525d66 (the clamp,
-   ECX = popup object) at 0x525F18 - the single choke point of the
-   option-dropdown popup class. The popup is drawn as 3 elements
-   (background quad, corner frames, row texts) that all read the
-   object's x/y (+0x88/+0x8c) -> shifting the OBJECT's x ONCE at open
-   makes all 3 elements move together - no per-element draw rules.
-   Classifier: the popup opens at the click point's AUTHORED position
-   (the combo widget's left edge in the 800-space) while the click
-   (design mouse) is at the CENTERED position = authored + 133.33
-    design at 16:9. A gap over 75% of the shift means "needs centering" (x += g_pick_shift
-   -> the popup lands at the mouse). Popups opened AT the mouse
-   (mouse - x ~ 0) or at game-centered positions stay.
-   Re-open = the open fn resets +0x88 to the fresh authored x ->
-   detected by the x change and re-classified.
-   v46 lesson: the v45 ENTRY hook on the clamp crashed at the resume
-   point (eip = the game's first instruction, valid frame - the
-   runtime bytes there differ from the static image). The call site
-   (0x525F18) is wrapped instead and the REAL clamp runs as a NORMAL
-   call from the helper (identical to the game's own call). Horizontal
-   bounds are removed per the user: b31a54 -> designW keeps the
-   SHIFTED popup on screen; the y clamp stays. */
+/* Option dropdowns: replace the renderer's call at 0x525F18 (ECX = popup).
+   Hooking the clamp entry at 0x525D66 crashed on resume; its runtime
+   bytes differed from the file. The stub resumes after the call.
+
+   Background, frame and rows share X/Y at +0x88/+0x8C. On first sight
+   or a new X, use the gap to the mouse to distinguish an 800-space
+   origin from a popup already placed at the click. Cache the shifted X
+   so repeated draws don't accumulate the offset. */
 __attribute__((used)) static DWORD g_popcall_resume = 0;
 static DWORD g_popobjs[64];
 static float g_popx[64];
 static int g_popobjs_n = 0;
+
+/* CP1251 1.09 uses the shared executable layout. Only localize the UI;
+   the two text limits and unsigned glyph load identify its text patch. */
+static int g_russian_settings;
+static int russian_settings(const BYTE *exe,HgEdition edition) {
+    if (edition==HG_RU107 || edition==HG_DISC) return 1;
+    return (edition==HG_STEAM || edition==HG_GOG) &&
+           !memcmp(exe+0xf1982,"\x81\xf9\xff\x00\x00\x00\x7e\x72",8) &&
+           !memcmp(exe+0xf2460,"\x81\xfa\xff\x00\x00\x00\x0f\x8e",8) &&
+           !memcmp(exe+0xf25ee,"\x0f\xb6\x4d\x97",4);
+}
 
 #include "settings_popup.inc"
 
@@ -1989,13 +1943,8 @@ __attribute__((used, noinline)) static void popup_clamp_shift(DWORD obj) {
         }
     }
 run_clamp:
-    /* v49: own clamp implementation. The game's real clamp
-       (FUN_00525d66) reads b31a54, which must stay at 790 (an unknown
-       runtime reader breaks the general text layout when it's patched
-       past ~1000). Horizontal bounds are removed per the user: the
-       x-clamp here only keeps the SHIFTED popup on screen (limit =
-       designW). The vertical clamp replicates the game's own
-       (b31a50 = 600-10). */
+    /* Clamp the right edge to designW. Keep the native bottom limit
+       (0xB31A50 = 590) and use 0x525CD9 to measure the popup height. */
     if (g_exe && obj >= 0x10000 && !IsBadReadPtr((void*)obj, 0xf0)) {
         float* px = (float*)(obj + 0x88);
         float* py = (float*)(obj + 0x8c);
@@ -2056,26 +2005,10 @@ static void patch_popup_clamp(void* exe) {
     log_line("== popup clamp call wrapped ==\n");
 }
 
-/* ---- version-text suffix ("Version 1.09" + our line) ----
-   The version fn + text funnel are part of the game's protected code
-   (decrypt/re-encrypt around each call - patching or calling it from
-   outside crashes). The suffix is therefore drawn as RAW GLYPH QUADS
-   through the game's own 4728e draw - the only game function involved
-   is the one already running the version batch:
-   - qlog_text captures the version batch by its authored position
-     (design ~(646, 582)): right edge + top/bottom y (post-shift),
-   - the batch's own 4728e args (saved by the tracer) are reused for
-     our draw (same texture + state, only the verts pointer changes),
-   - the font = found once by matching the 'V' glyph's UVs against the
-     text object's font vector; glyph UVs come from its table (stride
-     0x14 floats {X,u0,v0,u1,v1}); the px-per-uv factor, the record
-     crop and the space width are measured from the version batch
-     every frame,
-   - the vertex layout = {x, y, z, rhw, DIFFUSE, u, v} with the strip
-       order TL, TR, BR, BL; the version numbers are light yellow,
-       the +R marker and other text white.
-   Our nested batch is skipped by every 4728e shift rule via the
-   g_suffix_draw flag. The version text itself is never touched. */
+/* Menu suffix. The protected version and text routines cannot safely be
+   called from here. qlog_text measures the native batch, then submits
+   new glyph quads through DRAW_INDEXED with the same texture and state.
+   Both batches can move left together to fit a narrow screen. */
 #define VER_SEPARATOR " | "
 #define VER_PREFIX VER_SEPARATOR "widescreen-fix "
 #define VER_AUTHOR " by .Nx"
@@ -2103,8 +2036,8 @@ static DWORD g_sfont = 0;      /* matched font object */
 static DWORD g_sfont_recs = 0; /* its glyph table */
 static DWORD g_sfont_first = 0, g_sfont_count = 0;
 static float g_sfactor = 1.0f; /* screen px per uv unit */
-static float g_sadv_A = 0.0f;  /* v81: game advance scale, screen px/uv */
-static float g_sadv_B = 0.0f;  /* v81: game advance constant (letter spacing), screen px */
+static float g_sadv_A = 0.0f;  /* advance scale, screen px/UV */
+static float g_sadv_B = 0.0f;  /* letter spacing, screen px */
 static float g_su_crop = 1.0f; /* drawn/record u-extent ratio */
 static float g_sv_crop = 1.0f; /* drawn/record v-extent ratio */
 static float g_space_w = 0.0f; /* the space glyph's drawn width */
@@ -2120,10 +2053,9 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
     if (!g_exe || vcount < 8 || fl < 7) return;
     int k;
     for (k = 0; k < 7; k++) g_vt[k] = v[k];
-    /* font lookup (once): match the 'V' glyph's u0,v0 against the font
-       vector of the text object (c65d10 + 8..+0xc; POINTER entries to
-       0x14-byte slots {image, wrapper}; font = [wrapper+4] - the same
-       walk as font_metrics_scan) */
+    /* Match the first localized glyph's UVs. As in font_metrics_scan,
+       the text object's vector (+8..+0xC) holds slot pointers. Follow
+       [slot+4] to the wrapper and [wrapper+4] to the font. */
     if (!g_sfont) {
         DWORD obj = *(DWORD*)(g_exe + TEXT_RVA);
         if (obj > 0x10000 && !IsBadReadPtr((void*)obj, 0x40)) {
@@ -2158,11 +2090,9 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
         }
     }
     if (!g_sfont) return;
-    /* measure the 'V' glyph EVERY frame: the quad width = the full
-       record u-span x the advance scale; the drawn UV rect = the
-       record cropped by the game's metric patch (the crop changes
-       when the hook patches the font, so measure per frame). The 8th
-       glyph of "Version 1.09" = the SPACE - its width has no record. */
+    /* Font metrics can change after lookup. Measure scale and crop
+       each draw against the full 0x14-byte record {X,u0,v0,u1,v1}.
+       The eighth quad supplies the space width (no glyph record). */
     {
         int vi = version_glyph(0) - (int)g_sfont_first;
         float* r = (float*)(g_sfont_recs + vi * 0x14);
@@ -2182,14 +2112,8 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
         g_su_crop = (du > 0.0001f) ? (batch_u1 - g_vt[5]) / du : 1.0f;
         float dv = r[4] - r[2];
         g_sv_crop = (dv > 0.0001f) ? (batch_v1 - g_vt[6]) / dv : 1.0f;
-        /* v81: the game's per-glyph advance = full_record_uspan*A + B
-           (A = the advance scale, B = the constant letter spacing, both
-           in screen px here; the .chr formula: advance = (u1-u0)*
-           [font+0x18] + b2e418). The old advance = du*g_sfactor missed
-           B and was crop-scaled -> visibly different character spacing
-           than the game's own "Version 1.09". Solve A/B from the
-           version batch's own V->e and e->r advances so the suffix
-           spacing matches the game exactly. */
+        /* Solve advance = (u1-u0)*A + B from the first two glyph steps.
+           Drawn width alone misses the constant letter spacing. */
         if (vcount >= 12) {
             float adv_ve = v[4 * fl] - v[0 * fl];
             float adv_er = v[8 * fl] - v[4 * fl];
@@ -2245,10 +2169,7 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
             v0 = r[2];
             du = r[3] - r[1];
             dv = r[4] - r[2];
-            /* the quad WIDTH uses the FULL record u-span (the ink is
-               cropped by the UV rect, so the width must span the same
-               screen px as the game's drawn quad); the ADVANCE uses
-               the game's formula du*A + B (v81) - NOT the width. */
+            /* Crop the UVs only; both metrics use the full record span. */
             w = du * g_sfactor;
             adv = du * g_sadv_A + g_sadv_B;
         }
@@ -2258,7 +2179,7 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
             w = g_space_w;
             adv = g_space_w;
         }
-        /* Keep the log separator, but render +Rv8 with no intervening gap. */
+        /* Keep the space after +R in the log but give it zero draw width. */
         if (n == remaster_start - 1 && remaster_start < author_start) w = adv = 0;
         int version = (n >= fix_start && n < fix_end) || (n >= remaster_start && n < author_start);
         DWORD colc = version ? 0xFFFFFFE0 : 0xFFFFFFFF;
@@ -2289,7 +2210,6 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
             d[6] = V;
         }
         n++;
-        /* v81: advance by the game's formula, not the quad width */
         curx += adv;
     }
     /* Make room for the full suffix on narrow screens by moving the
@@ -2319,23 +2239,9 @@ __attribute__((used, noinline)) static void ver_suffix_glyphs(float* v, DWORD vc
     g_saved_ebp2 = se2;
 }
 
-/* ---- v58: message window 16:9 right-anchoring ----
-   The portrait message window (cMessageScreen, singleton c6818c) draws
-   its 3D frame + speaker head as a Scene-widget render via
-   FUN_0047523a (thiscall, ECX = the scene object): the view matrix
-   lives at [[scene+0x40]+0x60] (camera (0,0,400) for the UI scenes)
-   and the screen-model slot = [scene+0x7c] (0 = no screen model).
-   Only the message window's scene must move: other UI scenes share the
-   same default camera (empire-info 3D, planet background) but they
-   also render while NO message is up, while the message scene exists
-   only while one shows. Per-scene classification:
-     st=1 = seen with no message up -> never shift
-     st=2 = first seen during a message -> message scene, shift once
-            (sticky: the view stays shifted through the close fade;
-             the game never rewrites it)
-   The view is constant per scene -> writing the absolute value is
-   idempotent. Calibration: the UI-depth plane maps ~3.17 px per view
-   unit at 1080p -> -75.7 view units = the +240px half-centering. */
+/* Portrait messages have three anchors: scene_fix moves the frame and
+   speaker, qlog_text moves the captions, pick_expand_a maps the buttons.
+   At 1920x1080, -75.7 view units adds ~240 px to the centered frame. */
 #define MSG_SCENE_SHIFT (-75.7f)
 /* message text + count ("1/2") extra right offset, screen px at 1080p */
 #define MSG_TEXT_EXTRA 10.0f
@@ -2353,8 +2259,8 @@ __attribute__((used, noinline)) static int msg_window_active(void) {
     return *(DWORD*)(o + 0xe8) != 0;
 }
 
-/* v79: see the header note - the message-active test with a short
-   close-grace so the right-anchor survives the window's fade-out. */
+/* Message +0xE8 clears before fade-out ends. Keep the text anchored
+   through the fade, but use the live flag to classify new scenes. */
 #define MSG_CLOSE_GRACE_MS 800
 __attribute__((used)) static DWORD g_msg_on_tick = 0;
 __attribute__((used)) static int g_msg_seen = 0;
@@ -2441,15 +2347,11 @@ __attribute__((used, noinline)) static void scene_fix(DWORD sceneW) {
     DWORD ctx = *(DWORD*)(sceneW + 0x40);
     if (!prepare_hooked) refresh_camera(ctx);
     DWORD sm = *(DWORD*)(sceneW + 0x7c);
-    /* v60: track the current scene (for the ship-container detection
-       in my_SetTransform) */
+    /* my_SetTransform uses this to identify the scene drawing the ships. */
     g_last_scene = sceneW;
-    /* v60: ship-panel scene = the container. Shift its view x left so the
-       rotating ships + TL display leave the centered 4:3 box. px/unit =
-       1.3589*(W/2)/depth, depth = y_model+400 = 1595 for the ships ->
-       +293.5 units = 240px @1080p. The STATIC models in the scene are
-       compensated back in my_SetTransform; the v30 text/icon shifts are
-       removed (they follow the projection). */
+    /* Ship depth = model Y + 400 = 1595. Move the camera once for the
+       ships, their names (0x77F162) and production icons (0x77F3CC).
+       A separate draw shift for either overlay would move it twice. */
     if (g_ship_scene && sceneW == g_ship_scene &&
         ctx > 0x10000 && !IsBadReadPtr((void*)(ctx + 0x60), 64)) {
         float* sv = (float*)(ctx + 0x60);
@@ -2458,6 +2360,9 @@ __attribute__((used, noinline)) static void scene_fix(DWORD sceneW) {
             if (sv[12] != units) sv[12] = units;
         }
     }
+    /* Message candidates use the default UI camera at [scene+0x40]+0x60
+       and have no screen model (+0x7C). g_msgst: 0 unknown, 1 other UI,
+       2 portrait. Reapply the offset from the saved X on aspect changes. */
     if (sm != 0) return;
     if (ctx <= 0x10000 || IsBadReadPtr((void*)(ctx + 0x60), 64)) return;
     float* view = (float*)(ctx + 0x60);
@@ -2471,11 +2376,8 @@ __attribute__((used, noinline)) static void scene_fix(DWORD sceneW) {
         g_msgscenes[found] = sceneW;
         g_msgst[found] = 0;
         g_msgscenes_x[found] = 0.0f;
-        /* v68: the FIRST default-camera scene ever seen with a message
-           up = the message window's scene. Any OTHER scene registering
-           while a message is up = a SCREEN (empire/planet/research)
-           opened during the message - it must never get the message
-           view shift (its 3D frame is already centered). */
+        /* Only the first new scene during a message qualifies. Empire,
+           Planet and Research can also open while the portrait is up. */
         if (active) {
             if (!g_first_active_scene) {
                 g_first_active_scene = sceneW;
@@ -2624,9 +2526,8 @@ static void place_top_info(float *v,DWORD count,int stride,int background) {
     }
 }
 
-/* 471f6 = quad draw: centering shifts for the loading bar, quit strips,
-   research containers and panel effects */
-
+/* DRAW_PLAIN (0x4471F6): caller identifies the drawing helper, owner
+   identifies its caller. Both are return VAs; rva2 is relative to the EXE. */
 __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DWORD stride) {
     /* 0x77E4BA calls the shared helper with XYZ + diffuse, not HUD XYZRHW. */
     ring_vertices=caller==HGA(0x77e4bf,0x772840,0x77a69f) && stride==16 && vcount==80 ? verts : 0;
@@ -2641,9 +2542,9 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
             fit_loading_panel(g_saved_ebp2, owner == HGA(0x7177bf,0x70c907,0x71399d), (float*)verts);
             return;
         }
-        DWORD rva2 = owner - 0x400000;        /* v24.43: center the pre-menu loading bar (Start variant):
-           FUN_00717BA5 fill (0x717F00) + remain (0x717F76) quads are
-           authored at 254..547 in the 800-space -> shift by g_shift */
+        DWORD rva2 = owner - 0x400000;
+        /* Start loading bar: center both fill (0x717F00) and remainder
+           (0x717F76), authored at X=254..547 in the 800-wide layout. */
         if (g_shift > 1.0f && (rva2 == HGA(0x317f05,0x30d042,0x3140e0) || rva2 == HGA(0x317f7b,0x30d0b3,0x314156)) &&
             vcount <= 8 && !IsBadReadPtr((void*)verts, stride * vcount)) {
             float* qv = (float*)verts;
@@ -2662,11 +2563,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
-        /* v24.44: quit-dialog fade strips (FUN_007a5c71 sites 0x7A5F80/
-           0x7A5FE2): two 800x75 black strips at (0,0) and (0,525) that
-           fade the screen behind the yes/no popup. Authored 800 design
-           wide -> cover only 0..1440 at 16:9. Extend the right verts to
-           the full screen width. */
+        /* Quit dialog (0x7A5F80/0x7A5FE2): extend the right edge of both
+           800x75 fade strips to cover the screen behind the popup. */
         if (g_shift > 1.0f && (rva2 == HGA(0x3a5f85,0x399cb4,0x3a2170) || rva2 == HGA(0x3a5fe7,0x399d11,0x3a21d2)) &&
             vcount <= 8 && !IsBadReadPtr((void*)verts, stride * vcount)) {
             float* qv = (float*)verts;
@@ -2724,16 +2622,9 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
                 return;
             }
         }
-        /* v27: BR panel FX strip. The screenselect panel's decorative
-           zigzag stripe draws as design-space lines (FUN_00711c0a ->
-           471f6 call site 0x711D46) authored at design x ~603-872
-           (bottom-right of the 800 box) but drawn UN-shifted. Anchor it
-           to the 16:9 corner: the panel's authored right edge (793) must
-           land at the scaled corner margin.
-           Shared split-line returns (rva2 0x2C4A2C/0x2C4A50) after
-           the info screen exceptions above - other line users
-           (e.g. the BL squad-panel capacity triangles at 0x37F9A4)
-           must stay untouched. */
+        /* ScreenSelect stripe: anchor design X=793 to the right margin.
+           Match the split-line returns after the Info exceptions above;
+           the same helper draws squad capacity triangles (RVA 0x37F9A4). */
         if (caller == HGA(0x711d46,0x706ff5,0x70df56) && g_exe &&
             (rva2 == HGA(0x2c4a2c,0x2b9bab,0x2c0b3c) || rva2 == HGA(0x2c4a50,0x2b9bcf,0x2c0b60)) &&
             vcount >= 2 && vcount <= 64 && stride >= 8 && stride <= 0x40 &&
@@ -2750,13 +2641,9 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
                 qv[i2 * qf] += fxshift;
             }
         }
-        /* v34: technology tree screen (0x7d527c..0x7df406, the
-           TechTreeScreen methods). Every draw owned by it - the tree
-           EDGES (n=2 line segments via 471f6), the node frames/glow
-           quads - is authored in the 4:3 box and left-aligned at
-           16:9 -> shift by g_shift. The version text (FUN_007d42f0,
-           0x7d42f0..0x7d4994) is below the range and already shifts
-           via the queue rule. */
+        /* Tech tree edges, frames and glow must follow the indexed
+           node icons in qlog_text. Keep version text (0x7D42F0) outside
+           tech_owner: the text queue already centers it. */
         if (g_shift > 1.0f && tech_owner(owner) &&
             vcount > 0 && vcount <= 4096 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
@@ -2775,12 +2662,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
             !IsBadReadPtr((void*)verts, stride * vcount)) {
             place_top_info((float*)verts,vcount,5,0);
         }
-        /* v36: progress bars. The research + planet production bars are
-           drawn as a horizontal LINE (n=2) by FUN_00712755
-           (0x712755..0x712984), called from FUN_0075bfa3 (research
-           screen) and FUN_0074d20c (planet production). They are
-           authored in the 4:3 box -> +g_shift. The map-label caller
-           (FUN_00780fa1 site 0x785449) must NEVER shift. */
+        /* Research (0x75BFA3) and production (0x74D20C) share the progress
+           bar helper with map labels (0x785449), which use projected X. */
         if (g_shift > 1.0f && caller >= HGA(0x712755,0x707a05,0x70e965) && caller <= HGA(0x712984,0x707c33,0x70eb94) &&
             !map_owner(owner) &&
             vcount > 0 && vcount <= 64 && stride >= 8 && stride <= 0x40 &&
@@ -2793,11 +2676,8 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
                 qv[i2 * qf] += g_shift;
             }
         }
-        /* v42: MP setup screen (FUN_007ce33c + FUN_007cec54,
-           0x7ce33c..0x7cef09): the participating-player row frames +
-           separators (n=2 line segments via FUN_00711c0a). Authored in
-           the 800-space -> +g_shift (the row text already shifts via
-           the queue rule). */
+        /* Multiplayer setup (0x7CE33C, 0x7CEC54): center player row
+           frames and separators to match the queued text. */
         if (g_shift > 1.0f && mp_owner(owner) &&
             vcount > 0 && vcount <= 256 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
@@ -2817,16 +2697,9 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
-        /* v42: the LEFT border of the same player rows. The top/right/
-           bottom edges draw via FUN_00711c0a (owner 0x7CECE1 above) but
-           the left edge goes through FUN_0071a9e0 (design-line helper,
-           471f6 call sites 0x71AA5D, called via FUN_00711e94 sites
-           0x712732/0x712745). Same +g_shift.
-           v57: FUN_00711e94 (the bordered-box drawer) also draws the
-           MAP name-plate borders (world space - NEVER shift). Walk the
-           frames above the helper: shift only when the MP screen fn
-           (0x7CE33C..0x7CEF09) is in the chain and the map fn
-           (0x780FA1..0x787958) is NOT. */
+        /* The left edge takes a different path: 0x711E94 calls the line
+           helper at 0x712732/0x712745. Map nameplates use it too, so
+           require a multiplayer owner and exclude map frames. */
         if (g_shift > 1.0f && caller >= HGA(0x71a9e0,0x70fa70,0x716b80) && caller <= HGA(0x71aaa9,0x70fb42,0x716c49) &&
             vcount > 0 && vcount <= 16 && stride >= 8 && stride <= 0x40 &&
             !IsBadReadPtr((void*)verts, stride * vcount)) {
@@ -2862,24 +2735,20 @@ __attribute__((used)) void qlog_quad(DWORD caller, DWORD verts, DWORD vcount, DW
     }
 }
 
-/* ---- 2x font metrics patch (v24) ----
+/* Font atlas metrics
    Font object (100 bytes, FUN_00439580): +0x18 = image W (int),
    +0x1c = image H (int), +0x20 = advance px (float, = +0x18*scaleX),
    +0x24 = lineH px (float, = +0x1c*scaleY), +0x38 = cellH (int).
-   The 2x .chr doubles the u/v deltas -> doubled advance/lineH/quad width.
-   Halve the ints + derived floats so the game's own measurements are 1x.
-   Fonts live in the vector at c65d10+8..+0xc. Each entry is a 0x14-byte
-   slot {image, wrapper}; the FONT is at [wrapper+4] (see FUN_004f014e:
-   iVar3 = *(*(c65d10+8)+idx*4)+4, then [iVar3+4]+0x18). c65d10 is only
-   valid during a text draw, so scan from the 4728e hook. */
+   Normalize advance by atlas scale and compute line height separately.
+   Scan during queued draws when the text object at [0xC65D10] is live.
+   Its vector holds pointers to 0x14-byte slots, as in ver_suffix_glyphs. */
 static DWORD g_fontpatched[64];
 static int g_fontpatched_n = 0;
 static int g_fontscan_state = 0;
 static DWORD g_last_fontscan = 0;
 static int g_fontscan_fails = 0;
 
-/* atlas scale S = physical atlas px / 256 design px. The tool authors
-   fonts at 256*S (S=1,2,4); keep 2 as the fallback for unknown sizes. */
+/* Scale = physical atlas width / 256 design pixels. Assume 2x if unknown. */
 static int font_scale_for(int imw, int imh) {
     (void)imh;
     if (imw == 256) return 1;
@@ -2890,9 +2759,8 @@ static int font_scale_for(int imw, int imh) {
     return 2;
 }
 
-/* lineH = (vspanA)*[font+0x1c] + 1 (the game adds +1); the quad height
-   is [font+0x30] = header cellH*scaleY. Set +0x1c so lineH == cellH ==
-   quad height for every font. vspanA = the 'A' glyph's v-rect (atlas px). */
+/* The game adds one to the normalized V span times [font+0x1C]. Solve
+   for a line height of cellH using the 'A' glyph, or fall back to LineFactor. */
 static int font_line_h_for(DWORD font, int imh, int cellh, int cnt, int S) {
     int spanPx = 0;
     if (cellh > 1) {
@@ -3096,12 +2964,9 @@ static void scale_icon_center(float* v, DWORD vcount, int fl, float f) {
     scale_icon_at(v, vcount, fl, (mnx + mxx) * 0.5f, (mny + mxy) * 0.5f, f);
 }
 
-/* ---- whole-icon size for multi-cell map icons: ecd6 saves its ECX
-   (the atlas) to [ebp-0x54] in its prologue; the 4728e hook runs inside
-   ecd6's loop with g_saved_ebp = ecd6's ebp, so the atlas is reachable
-   directly from the hook. NO call-site wrappers / entry patches: the
-   game rewrites its code at runtime and hijacking sites caused
-   AV-swallowed calls (startup ECX was a small ID, not the atlas). ---- */
+/* Scale multi-cell icons about a shared pivot. Read the saved atlas at
+   [EBP-0x54] inside the 0x44ECD6 draw loop. At entry during startup,
+   ECX can still be a small ID rather than an atlas pointer. */
 __attribute__((used)) static float g_icon_w = 0.0f;   /* whole icon size, screen px */
 __attribute__((used)) static float g_icon_h = 0.0f;
 
@@ -3124,16 +2989,13 @@ static int atlas_dims_from_ebp(DWORD ebp) {
     return 1;
 }
 
-/* ---- row height fix: FUN_004f21c2 (font-height accessor) returns
-   [font+0x30] = cellH*scaleY, which the list renderers use as the row
-   pitch -> rows wrap the text with excess height. Scale the return by
-   ROW_FACTOR. Convention-agnostic trampoline: the caller sites (E8)
-   are retargeted to a wrapper that swaps the return address for a
-   scale stub and JMPs into the real runtime function; the function's
-   own RET (whatever its convention) lands in the stub, which scales
-   ST(0) and jumps to the saved caller return address. ---- */
+/* List row pitch. The wrapper substitutes a return address and jumps
+   to the native height accessor, preserving its stack cleanup. The stub
+   scales ST(0) using the edition-specific factor from design_width_override
+   before returning to the original caller. */
 __attribute__((used)) static void* g_rowh_real = (void*)0x004f21c2;
-__attribute__((used)) static float g_rowh_factor = ROW_FACTOR;__attribute__((used)) static DWORD g_rowh_caller_ret = 0;
+__attribute__((used)) static float g_rowh_factor = ROW_FACTOR;
+__attribute__((used)) static DWORD g_rowh_caller_ret = 0;
 __attribute__((used)) static DWORD g_rowh_caller_edx = 0;
 
 /* 529D60 supplies the height used by both drawing and hit testing. */
@@ -3287,20 +3149,11 @@ static void patch_setrect_sites(void* exe) {
     }
 }
 
-/* ---- starmap label placement grid: 16:9 extension (v40) ----
-   FUN_0077ee70 (placement check) and FUN_0077ed6a/FUN_0077edde (cell
-   marks) keep a 800x600 occupancy grid (obj+0x1140, stride 600, cell
-   = 1 design unit). At 16:9 the design width is 600*W/H (1066.67 @
-   1080p), so the hardcoded x-bound 800 confines every label to the
-   4:3 box (screen px 1440): stars past that edge get their labels
-   placed inside the box and the label plates/footnotes stop at 1440.
-   Fix: scale the x coordinate of all three grid accesses by
-   800/designW = 800/(600*W/H) = 4H/3W (exact integer math, no FPU
-   disturbance). A uniform x-scale preserves overlap relations and the
-   y axis is untouched; the existing 480000-byte buffer keeps working
-   (the grid is a scratch occupancy map, not an absolute layout).
-   The functions are thiscall+stdcall (caller never cleans the stack,
-   ret 0x10). ---- */
+/* Starmap label occupancy grid: 800 columns of 600 bytes at obj+0x1140.
+   Map wide design X to the existing buffer with 800/designW = 4H/(3W).
+   Use the same integer mapping for placement (0x77EE70) and both marks
+   (0x77ED6A/0x77EDDE); leave Y and the rendered positions alone.
+   Native calls pass this in ECX and return with RET 0x10. */
 
 static int grid_sx(int v) {
     if (!g_exe) return v;
@@ -3544,11 +3397,9 @@ static int fit_status_caption(DWORD owner,float *v,DWORD count,int stride) {
     return 1;
 }
 
-/* 4728e = indexed quads (queue text + font-atlas icons).
-   Shift ONLY the text queue path (0x38670..0x398D0). Tooltips
-   (FUN_00553274), map labels (FUN_00780fa1), the BL squad panel
-   (FUN_0077efc8) and the settings popup rows (0x52A188/0x52A1FD with
-   origin x > 500) never shift. */
+/* DRAW_INDEXED (0x44728E) handles more than text. Queued text defaults
+   to centering unless its owner already positions it. Other batches
+   need an explicit match: world effects can share a UI draw signature. */
 __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DWORD stride) {
     soft_tag(caller,verts);
     if (!verts || verts < 0x10000) return;
@@ -3584,6 +3435,9 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
         DWORD owner_frame = 0;
         DWORD owner = walk_owner_ret(&owner_frame);
         if (fit_status_caption(owner,v,vcount,fl)) return;
+        /* Option rows from 0x52A0E0 follow popup_clamp_shift already.
+           Match returns, not popup bounds: multiplayer values and planet
+           rows from 0x536CDC can overlap the box and still need centering. */
         int popup_rows = owner==HGA(0x52a188,0x527916,0x528918) || owner==HGA(0x52a1fd,0x52798b,0x52898d);
         if (settings_left>0 && popup_rows) {
             settings_align_batch(v,vcount,fl,minx,maxx);
@@ -3602,18 +3456,10 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 if (widget && widget == *(DWORD*)(hud + 0x48)) return;
             }
         }
-        /* tooltip popup text: drawn by FUN_00553274 (0x553274..0x553c20,
-           the tooltip builder). The BOX never gets the centering shift,
-           so the TEXT must not either. */
+        /* Tooltips already use the click position. Dropdowns can reach
+           the same builder (0x553274) through a shared text widget
+           (0x536CDC), so check the chain as well as the direct owner. */
         int is_tooltip = tooltip_owner(owner);
-        /* v42: some dropdown popup lists are built through the tooltip
-           system: their row TEXT arrives with a different direct owner
-           (e.g. 0x536CDC = FUN_00536a0f) but the tooltip builder
-           FUN_00553274 sits in the owner CHAIN. The game positions
-           those rows at the click point in the full design space - a
-           +g_shift would displace them right of their box ("randomly
-           misaligned"). Detect the tooltip fn in the chain and treat
-           like tooltips (never shift). */
         int chain_tip = 0;
         if (!is_tooltip) {
             DWORD chain[4];
@@ -3630,11 +3476,8 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
            shifts normally. */
         int is_map = map_owner(owner);
         if (is_map) align_map_label(owner,owner_frame,v,vcount,stride);
-        /* BL squad-panel text: FUN_0077efc8 (0x77EFC8..0x780C82) positions
-           the whole bottom-left squad panel in the centered design space
-           -> a +g_shift would double-shift it. The whole renderer range
-           skips the shift (user-verified: "max" texts sit at the left
-           edge of the 16:9 screen). */
+        /* The bottom-left squad panel already follows the HUD projection.
+           Use the text origin (+0x24) to distinguish other HUD draws. */
         float ox = 0.0f;
         DWORD obj = 0;
         if (g_exe) {
@@ -3645,48 +3488,16 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
         }
         int squad_all = owner >= HGA(0x77efc8,0x773323,0x77b1a8) && owner <= HGA(0x780c82,0x774eb7,0x77cd7a);
         int hud_centered = (owner >= HGA(0x77efc8,0x773323,0x77b1a8) && owner <= HGA(0x780fa1,0x7751ba,0x77d084) && ox>100.f) || squad_all;
-        /* v62: the BL panel "Max" capacity labels (owners 0x77FB2D/
-           0x77FB87/0x77FBE1). The squad range skips the general shift
-           so they stay at the authored left edge; the user wants them
-           +10 physical px right (10*(Hf/1080) game px). */
+        /* The three Max labels need only the edge inset (10 px at 1080p). */
         int is_max_label = owner==HGA(0x77fb2d,0x773da3,0x77bc37) || owner==HGA(0x77fb87,0x773dfd,0x77bc91) ||
                            owner==HGA(0x77fbe1,0x773e57,0x77bceb);
-        /* option-popup rows: FUN_0052a0e0 draws its rows via two
-           funnel calls (rets 0x52A188/0x52A1FD) and is called ONLY by
-           the popup renderer FUN_00525e9e. The popup OBJECT's x is
-           now centered by the clamp hook (v45) -> the rows draw at the
-           centered position already; the general +g_shift must NEVER
-           apply to them. */
-        /* v55: NO special rule for the 0x536CDC planet-widget texts.
-           The v50-v54 popup-bounds test was WRONG: the MP screen's own
-           value texts (0x536CDC owner, scattered y) fell inside the
-           open popup's rectangle and were skipped -> "misplaced label
-           next to the popup". The planet production popup's rows also
-           draw via 0x536CDC, but they land on the shifted box
-           CORRECTLY with the general shift: the box gets +133.33 from
-           the object shift and the rows get +133.33 from the general
-           shift - identical amounts. The option popups' rows all draw
-           via FUN_0052a0e0 (popup_rows above) and skip. */
-        /* v38: floating messages draw via the planet text fn
-           FUN_00536a0f (owner 0x536CDC) with origin x = 10.0 while
-           flying -> keep them at the authored left edge. Per the
-           user's plan the renderer is centered by DEFAULT (everything
-           gets the general shift) and ONLY the messages are moved
-           back left: the message origin is EXACTLY 10.0, so the
-           exclusion is narrowed to ox 5..20 - any other text drawn
-           by this renderer at a small origin (e.g. the Morale at
-           ox~0) stays centered. */
+        /* Floating messages use origin X=10. Keep them left-anchored
+           without catching Morale (X near zero) in the same renderer. */
         int msg_fly = (widget_owner(owner) &&
                        ox >= 5.0f && ox <= 20.0f);
         if (fly_enabled && owner==HGA(0x536cdc,0x5342c7,0x535a1c) && ox==10.0f) fly_measure(g_saved_ebp);
-        /* v30 REMOVED in v60: the BL ship-list text shift (owner 0x77F162)
-           is superseded - the ship-panel scene view shift moves the ships
-           and the names follow the projection; the old -g_shift would
-           double-shift them. */
-        /* v32: PAUSED / x SPEED - the top-center labels drawn by the
-           squad HUD FUN_0077efc8 via "#fjob##w800##acenter#..." (the
-           game centers them in the 4:3 box = design center 400). The
-           squad exclusion below leaves them there -> center on 16:9. */
+        /* PAUSED and speed labels belong to the squad HUD but use
+           #w800##acenter#. Move their midpoint from X=400 to screen center. */
         if (g_shift > 1.0f && squad_all && minx >= 0.0f && maxx <= g_thresh) {
             float Wf = (float)*(DWORD*)(g_exe + SCREEN_RVA);
             float dwf = *(float*)(g_exe + DESIGN_RVA);
@@ -3726,20 +3537,9 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 v[i * fl] += g_shift;
             }
         }
-        /* v58: the portrait message window's text. While a message is
-           up, the FUN_00536a0f texts inside the message window's
-           authored box (design y 250..570, right edge 590..820 - the
-           body lines centered in the authored 548..779 box AND the
-           "1/2" count text at y 262) are the message lines - anchor
-           them to the 16:9 right edge with an EXTRA +g_shift (total =
-           W - 800*scale, the same rshift as the TR panel) plus a small
-           calibration offset. The flying messages (msg_fly) and other
-           renderer texts (planet panel at x<590) stay.
-            v78: the lower x bound was 520 - the planet production
-            numbers Num1-4 (PlanetInfo.inf, authored x 535..582,
-            y 432..567) fell inside and jumped +240px right whenever a
-            message arrived. 590 sits in the gap: nums <= 582, message
-            texts >= 657. */
+        /* Portrait body and page count need a second center shift for
+           right anchoring. Test the original right edge (maxx): design
+           X=590 separates PlanetInfo Num1-4 (<=582) from messages (>=657). */
         if (g_shift > 1.0f && !msg_fly &&
             widget_owner(owner)) {
             if (msg_window_active_grace()) {
@@ -3766,12 +3566,10 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
-        /* capture the version text ("Version 1.09", authored design
-           (646, 582)) by its POSITION, not its owner (the runtime
-           funnel's frames break the owner-chain walk). The batch has
-           already been shifted (+g_shift) here, so subtract it to get
-           the authored x. The version text itself is never patched -
-           we only measure it + draw the suffix next to it. */
+        /* The frame walk can miss the menu label. Recover its authored
+           position (~646,582) by undoing the shift for this test only.
+           The Steam owner constant below is an RVA, but walk_owner_ret
+           returns a VA, so Steam relies on the position fallback. */
         if (g_exe) {
             float Wf = (float)*(DWORD*)(g_exe + SCREEN_RVA);
             float Hf = (float)*(DWORD*)(g_exe + SCREEN_RVA+4);
@@ -3796,17 +3594,9 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                      dy0 >= 565.0f && dy0 <= 595.0f &&
                      (mxy - mny) < 60.0f * (Hf / 1080.0f) &&
                      vcount >= 24 && vcount <= 160)) {
-                    /* v80: in-game tooltips/labels inside the same
-                       design box triggered the suffix with foreign
-                       first glyphs - the per-frame sfactor/crop then
-                       rendered the version number glitched + stretched
-                       at the tooltip's spot. Gate on the version text's
-                       own leading glyphs (V e r): the batch's glyph
-                       quads are sequential, so glyph q starts at
-                       vertex 4q; its TL UV must equal the matched
-                       font's record. g_sfont==0 (the first menu
-                       capture) is allowed through - the font lookup
-                       inside only succeeds for a 'V' first glyph. */
+                    /* Tooltips can overlap this box. After the first font
+                       lookup, require all three localized prefix glyphs:
+                       vertex 4*q holds glyph q's top-left UV. */
                     int ver_match = (g_sfont == 0);
                     if (g_sfont && !IsBadReadPtr((void*)g_sfont_recs, 0x14)) {
                         ver_match = 1;
@@ -3830,19 +3620,13 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
-        /* 2x font: metrics are fixed at the source (font_metrics_scan) so the
-           quads arriving here are already 1x. v23's per-draw x/y x0.5
-           compensation is REMOVED. */
+        /* Adjust atlas metrics at the font, never rescale queued vertices. */
         font_metrics_scan();
     }
     else {
-        /* v42/v50: shift the planet-widget vertical bars (3-quad IM
-           draws via 0xEBDBB, y 400..1200 - the morale bar + building
-           slots) ONLY when the call chain goes through the planet
-           screen fn FUN_0074d20c (0x74D20C..0x750E80). The world
-           asteroid-cloud sprite shares the draw signature but is
-           rendered from the game view - the chain check keeps it
-           untouched (user-verified absent in v38). */
+        /* Planet morale and building bars share the three-quad draw at
+           RVA 0xEBDBB with asteroid clouds. Require a planet screen
+           frame before translating vertices. */
         if (rva == HGA(0xebdbb,0xeb036,0xebbbb) && vcount == 12) {
             float mnx = 1e30f, mxx = -1e30f, mny = 1e30f, mxy = -1e30f;
             DWORD i;
@@ -3872,9 +3656,8 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
-        /* v34: technology tree node icons + name labels draw via 4728e
-           from call site 0x3864F (just outside the queue range) with
-           the TechTreeScreen methods as owners - shift by g_shift. */
+        /* Tech tree icons and labels bypass the queue (RVA 0x3864F).
+           Keep them aligned with the edges drawn through qlog_quad. */
         {
             DWORD ttown = walk_owner_ret(NULL);
             if (g_shift > 1.0f && tech_owner(ttown)) {
@@ -3884,14 +3667,8 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
-        /* v56: the EditField text-entry CARET. The caret is drawn as a
-           "|" glyph via FUN_00437bb4 (a non-queue text renderer - its
-           4728e caller is outside the queue range) from the EditField
-           draw fn FUN_005074c9 (0x5074C9..0x507CF7, the MP chat box +
-           player name field). The general shift never sees it -> the
-           caret stays in the left-aligned 4:3 box while the field's
-           text (queue path) is centered. Shift it by owner + the
-           single-glyph batch signature. */
+        /* EditField (chat and player name) queues the text but draws its
+           caret through 0x437BB4. Match the owner and small glyph batch. */
         if (g_shift > 1.0f && vcount >= 4 && vcount <= 16 && stride == 0x1c) {
             DWORD cowner = walk_owner_ret(NULL);
             if (cowner >= HGA(0x5074c9,0x5060db,0x50711e) && cowner <= HGA(0x507cf7,0x506874,0x5078ca)) {
@@ -3909,13 +3686,9 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 }
             }
         }
-        /* icon/sprite path (FUN_0044efac/ecd6 = 0x4ECD6..0x4F22A):
-           shift icons drawn by the UI panels, never world/map icons.
-           Whitelist: FUN_0077ae14 (0x77AE14..0x77D5A2, empire-info top
-           bar), FUN_0074d20c (planet-screen icons, 0x74D20C..0x750E80),
-           FUN_005311b4 (scrollbar slider, 0x5311B4..0x5317D5).
-           World/map icons (FUN_00780fa1) and the cursor stay; the map
-           icons get SCALED (see above) but never shifted. */
+        /* Icon builders (RVAs 0x4ECD6..0x4F22A): translate by panel
+           owner. Scale map icons and the cursor about their own pivots
+           without applying the panel shift. */
         if (rva >= HGA(0x4ecd6,0x4f0d4,0x4ef06) && rva <= HGA(0x4f22a,0x4f61f,0x4f45a)) {
             DWORD iowner = walk_owner_ret(NULL);
             /* 717243 paints both buffers before 717BA5 updates the panel.
@@ -3942,10 +3715,8 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                     }
                 }
             }
-            /* v24.54: sound-settings slider THUMBS = ecd6 draws from the
-               thumb renderer FUN_0050dcxx (ret 0x50DCF2, ~24 design wide).
-               The grooves (0x10F58D) already get the popup shift; the
-               thumbs lag 240px behind -> shift them too. */
+            /* Sound slider thumbs (0x50DCF2) must follow the grooves
+               (0x50F58D). slide_click_stub inverts this translation. */
             if (g_shift > 1.0f && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 4), 4) &&
                 *(DWORD*)(g_saved_ebp + 4) == HGA(0x50dcf2,0x50b510,0x50c5f2)) {
@@ -3954,12 +3725,8 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                     v[i * fl] += g_shift;
                 }
             }
-            /* v24.45: yes/no popup widgets (box + buttons) draw via the
-               generic widget-icon path: FUN_0050f465 -> ecd6 (ret
-               0x50F58D). FUN_0050f465 only fires for popup-style
-               widgets (observed: the quit dialog box + Yes/No buttons;
-               regular menu/HUD icons use other renderers), and they are
-               authored in the 800-space -> shift left-box draws. */
+            /* Popup widgets (including the quit box and Yes/No buttons)
+               reach 0x44ECD6 from 0x50F465. Center only 800-space draws. */
             if (g_shift > 1.0f && rva == HGA(0x4ef9e,0x4f37d,0x4f1ce) && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 4), 4) &&
                 *(DWORD*)(g_saved_ebp + 4) == HGA(0x50f58d,0x50cd94,0x50de8d)) {
@@ -3976,20 +3743,9 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                     }
                 }
             }
-            /* v30 REMOVED in v60: the BL "in production" icon shift
-               (ecd6 ret 0x77F3CC) is superseded - it follows the ship
-               scene projection like the names; the old -g_shift would
-               double-shift it. */
-            /* icon size scale: cursor sprite (ecd6 call site 0x43520A,
-               ret 0x43520F), the scrollbar slider (FUN_005311b4, ecd6
-               call site 0x531378, ret 0x53137D) and the MAP icons
-               (FUN_00780fa1, ecd6 call sites 0x780B1F/0x782DF4, rets
-               0x780B24/0x782DF9). g_saved_ebp = the caller's (ecd6's)
-               ebp (the tracer E9-jumps in before 4728e's prologue runs),
-               so [g_saved_ebp+8/+0xC] = ecd6's first two stack args =
-               the icon origin (design coords). Exact call-site checks
-               only - no frame walking (a broad owner range caught
-               unrelated draws, e.g. the scrollbar slider). */
+            /* Match exact returns into the cursor, scrollbar and map
+               callers. A broad owner range can catch unrelated sprites.
+               The builder's [EBP+8/+0xC] holds the design-space origin. */
             if (rva == HGA(0x4ef9e,0x4f37d,0x4f1ce) && g_saved_ebp > 0x10000 &&
                 !IsBadReadPtr((void*)(g_saved_ebp + 0x10), 8)) {
                 DWORD eret = *(DWORD*)(g_saved_ebp + 4);
@@ -4017,7 +3773,7 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                         }
                     }
                     else {
-                        /* slider: per-call center (verified fine) */
+                        /* Slider: use the center of this batch. */
                         scale_icon_center(v, vcount, fl, g_cfg_icon_scale);
                     }
                 }
@@ -4026,14 +3782,8 @@ __attribute__((used)) void qlog_text(DWORD caller, DWORD verts, DWORD vcount, DW
                 place_top_info(v,vcount,fl,iowner==INFO_BACKGROUND_RET);
             int do_icon = (planet_owner(iowner) ||
                             (iowner >= HGA(0x5311b4,0x52e84b,0x52fef4) && iowner <= HGA(0x5317d5,0x52ee68,0x530515)) ||
-                           /* v42: MP setup screen (FUN_007ce33c +
-                              FUN_007cec54, 0x7ce33c..0x7cef09): empire/team
-                              icons of the player rows, authored in the
-                              800-space */
-                           mp_owner(iowner) ||
-                           /* v42: MP map-settings row (FUN_007c3968,
-                              0x7c3968..0x7c4d7a, called from FUN_007b957a):
-                              the 3 setting icons at design x 535/600/675 */
+                            mp_owner(iowner) || /* empire and team icons */
+                            /* Map settings row at design X=535/600/675. */
                             (iowner >= HGA(0x7c3968,0x7b71e2,0x7bfa94) && iowner <= HGA(0x7c4d7a,0x7b85ca,0x7c0ea6)));
             if (do_icon && g_shift > 1.0f) {
                 DWORD i;
@@ -4187,12 +3937,11 @@ static void patch_quad_traces(void* exe) {
     patch_mid(exe,DRAW_INDEXED,HG(quad_trace_4728e,indexed107),frame,sizeof(frame),"indexed draw");
 }
 
-/* ---- sound slider click-zone shift (v24.55) ----
+/* Sound slider hit testing
    FUN_0050e183 (slider widget event handler), event 5 (click/track):
    index = (mouse_x - xmin - w/2) / ((xmax-xmin-w)/(count-1)) with the
-   mouse x as an INT at [ebp+0x14]. The visuals are shifted +240px by
-   our draw hooks; the zone must follow -> subtract g_slide_shift_int
-   (=133 design) from the mouse x. Patch replaces:
+   mouse x as an INT at [ebp+0x14]. Subtract g_slide_shift_int in
+   design units (133 for a 240 px shift at 1920x1080). Patch replaces:
       50E3CE: fildl [ebp+0x14]   (DB 45 14)
       50E3D1: fsubs [ebp-0x18]   (D8 65 E8)
    with a jump to a stub that emulates both. */
@@ -4288,11 +4037,8 @@ __attribute__((used, noinline)) static int pick_span_kind(DWORD this_, float y) 
     return 0;
 }
 
-/* v87: is this row's span table the TR top bar's? The TR rows =
-   0..5 / 5..80 / 80..523 / 523..794 / 794..800 - the 523..794 span
-   is unique to the TR strip. The TL alap column's TOP rows are ALSO
-   kind 2 (multi-span) but must stay on the world-scale mapping -
-   v84's purely geometric y<92.3 dead-zone killed them. */
+/* Match exact widget spans. Height and span count alone cannot separate
+   Info [523,794) from the top-left system rows, which need world scaling. */
 static int row_has_span(DWORD this_, float y, unsigned left, unsigned right) {
     if (!this_ || !g_exe || IsBadReadPtr((void*)this_, 0x40)) return 0;
     float div = *(float*)(g_exe + HGA(0x72e418,0x7193f8,0x7283f8));
@@ -4379,10 +4125,8 @@ __attribute__((used)) static float pick_expand_a(DWORD this_, float *pick_y, flo
     band_hold_update(rawx);
     if (screen_select_pick(this_,rawx,pick_y,&x)) return x;
     int kind = pick_span_kind(this_, y);
-    /* v67: the message screen's strip ([[msg+8]+0x38]) is right-anchored
-       as a whole - its Accept/Decline row is multi-span (kind 0 would
-       map it centered) while its Ok row is the kind-3 single span.
-       The strip identity wins for every row. */
+    /* Match the message strip before generic row rules: Accept/Decline
+       spans multiple regions while OK has one, but both anchor right. */
     float right=rawx-2.f*g_pick_shift;
     if (g_pick_shift && this_ && this_ == msg_strip_get()) {
         return right>=550.f ? right : 2000.f;
@@ -4410,7 +4154,7 @@ __attribute__((used)) static float pick_expand_a(DWORD this_, float *pick_y, flo
             if (x > 799.5f) x = 799.5f;
             if (x < 678.5f) x = 678.5f;
         } else {
-            x = rawx * g_world_scale;  /* world objects + TL top rows: full 16:9 scale */
+            x = rawx * g_world_scale;  /* world objects and top-left rows */
         }
     } else if (kind == 1) {
         x = rawx * g_world_scale;
@@ -4458,17 +4202,10 @@ __attribute__((naked)) static void wrap_box(void) {
     );
 }
 
-/* ============ v65: crisp 3D-world mouse rotation ============
-   The in-game mouse-camera handler FUN_0078fb7e accumulates the drag
-   distance into the camera pitch/rotate TARGETS every frame and the
-   camera animator FUN_0065b0e2 eases the current angles toward the
-   targets - the easing is the vanilla "too smooth" (floaty/gliding)
-   feel. We wrap ONLY the handler's two setter call sites (other setter
-   callers = cutscenes/UI, untouched) and multiply the setter's SPEED
-   argument by RotationBoost (the animator approaches RotationBoost times faster).
-   Target accumulation, clamping and flags stay vanilla.
-   Sensitivity (RotationSens) is applied separately at the handler entry -
-   see patch_rotation_sens_entry below. */
+/* Mouse rotation: RotationSens scales drag deltas at handler entry
+   (0x78FB7E). RotationBoost changes how quickly the animator (0x65B0E2)
+   approaches the target. Wrap only the handler's pitch and rotation
+   calls; cutscenes and UI share the setters. */
 __attribute__((used)) static void* g_rotation_pitch_real = (void*)0x0065e00c;
 __attribute__((used)) static void* g_rotation_rotate_real = (void*)0x0065de73;
 
@@ -4889,13 +4626,15 @@ static DWORD WINAPI worker(LPVOID arg) {
     if (remaster) remaster->install(g_exe);
     patch_scene_hook(exe);
     if (fx_enabled) warm_planet_grids(planet_limit);
+    /* Some sites are rewritten during startup. Only retry installers
+       that tolerate an already patched site; keep one-time setup above. */
     for (int i = 0; i < 40; i++) {
         Sleep(3000);
         if (!layout_on_device) design_width_override(exe);
         patch_quad_traces(exe);
         patch_rowh_sites(exe);
         patch_setrect_sites(exe);
-            patch_slide_click(exe);
+        patch_slide_click(exe);
         patch_techhit(exe);
         patch_mode_caps(exe);
         patch_fileio(exe);
@@ -4920,6 +4659,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
         if (!edition) return TRUE;
         g_ru107=edition==HG_RU107;
         g_disc=edition==HG_DISC;
+        g_russian_settings=russian_settings(exe,edition);
         if (g_disc) {
             g_rowh_real=(void*)0x4f1ef2;
             popup_row_ret=0x528579;
@@ -4962,18 +4702,3 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
     }
     return TRUE;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
